@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#4f46e5" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="DutyDay" />
+  <title>DutyDay — Class &amp; Exam Timetable</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon-192.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top App Bar -->
+    <header class="top-bar">
+      <div class="top-bar-left">
+        <div class="brand-badge" aria-hidden="true">DD</div>
+        <div>
+          <h1 class="app-title">DutyDay</h1>
+          <p id="header-subtitle" class="app-subtitle">Loading schedule...</p>
+        </div>
+      </div>
+      <div class="top-bar-actions">
+        <button id="btn-install-pwa" class="icon-pill hidden" type="button" title="Install app on mobile">
+          <span class="pill-dot"></span> Install
+        </button>
+        <button id="btn-theme-toggle" class="icon-btn" type="button" aria-label="Toggle dark mode" title="Toggle theme">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+        <button id="btn-notif-bell" class="icon-btn" type="button" aria-label="Notifications and reminders" title="Reminders">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+            <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+          </svg>
+          <span id="notif-badge" class="badge-dot hidden"></span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Active Reminder Alert Banner -->
+    <div id="reminder-banner" class="reminder-banner hidden" role="alert">
+      <div class="reminder-banner-content">
+        <strong id="reminder-banner-title">Upcoming Reminder</strong>
+        <span id="reminder-banner-text"></span>
+      </div>
+      <button id="btn-dismiss-banner" class="btn-text" type="button">Dismiss</button>
+    </div>
+
+    <!-- Main Scrollable Content -->
+    <main class="main-content">
+      <!-- TAB 1: DAY EXPLORER -->
+      <section id="tab-day" class="tab-panel active" aria-label="Day Schedule">
+        <!-- Date Navigation Card -->
+        <div class="card date-nav-card">
+          <div class="date-controls-row">
+            <button id="btn-prev-day" class="nav-arrow-btn" type="button" aria-label="Previous day">&lsaquo;</button>
+            <div class="date-picker-wrap">
+              <label for="selected-date-input" class="sr-only">Select Date</label>
+              <input id="selected-date-input" type="date" class="date-input-native" />
+              <div class="date-display">
+                <span id="selected-date-weekday" class="date-weekday">Tuesday</span>
+                <span id="selected-date-label" class="date-full">15 Dec 2026</span>
+              </div>
+            </div>
+            <button id="btn-next-day" class="nav-arrow-btn" type="button" aria-label="Next day">&rsaquo;</button>
+          </div>
+
+          <div class="quick-date-chips">
+            <button class="chip" data-quick-date="today" type="button">Today</button>
+            <button class="chip" data-quick-date="tomorrow" type="button">Tomorrow</button>
+            <button class="chip" data-quick-date="next-exam" type="button">Next Exam</button>
+            <button id="btn-toggle-calendar" class="chip chip-outline" type="button">Month View</button>
+          </div>
+
+          <!-- 7-day horizontal strip -->
+          <div id="week-strip" class="week-strip" role="listbox" aria-label="Week days"></div>
+
+          <!-- Collapsible Month Calendar -->
+          <div id="month-calendar-wrap" class="month-calendar hidden">
+            <div class="month-cal-header">
+              <button id="btn-cal-prev" class="icon-btn-sm" type="button" aria-label="Previous month">&lsaquo;</button>
+              <strong id="cal-month-title">December 2026</strong>
+              <button id="btn-cal-next" class="icon-btn-sm" type="button" aria-label="Next month">&rsaquo;</button>
+            </div>
+            <div class="month-cal-weekdays">
+              <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>
+            </div>
+            <div id="month-cal-grid" class="month-cal-grid"></div>
+            <div class="cal-legend">
+              <span><i class="dot dot-lecture"></i> Lectures</span>
+              <span><i class="dot dot-my-duty"></i> My Duty</span>
+              <span><i class="dot dot-exam"></i> Exam Day</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Day Summary Stats -->
+        <div id="day-summary-row" class="summary-grid"></div>
+
+        <!-- Section: My Lectures on Selected Date -->
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">My Lectures &amp; Classes</h2>
+            <p id="lectures-subtitle" class="section-sub"></p>
+          </div>
+          <label class="toggle-mini">
+            <input id="chk-show-all-lectures" type="checkbox" />
+            <span>All Faculty</span>
+          </label>
+        </div>
+        <div id="day-lectures-list" class="stack-list"></div>
+
+        <!-- Section: Exam & Supervision Roster on Selected Date -->
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Exam &amp; Supervision Roster</h2>
+            <p id="exams-subtitle" class="section-sub"></p>
+          </div>
+          <div class="roster-filter-wrap">
+            <input id="roster-search-input" type="search" class="mini-search" placeholder="Search faculty / hall..." />
+          </div>
+        </div>
+        <div id="day-exams-list" class="stack-list"></div>
+
+        <!-- Section: Tasks & Reminders on Selected Date -->
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">To-Do &amp; Reminders</h2>
+            <p class="section-sub">Tasks due on this date</p>
+          </div>
+          <button id="btn-add-task-for-date" class="btn-sm btn-primary" type="button">+ Add Task</button>
+        </div>
+        <div id="day-tasks-list" class="stack-list"></div>
+      </section>
+
+      <!-- TAB 2: UPLOAD & IMPORT -->
+      <section id="tab-upload" class="tab-panel" aria-label="Upload Timetable">
+        <div class="card">
+          <h2 class="card-title">Upload Timetable or Roster</h2>
+          <p class="muted-text">
+            Import your Class Timetable or Exam &amp; Supervision Schedule from Excel, CSV, PDF, a photo/screenshot, or pasted text.
+          </p>
+
+          <div class="segmented-control" role="tablist" aria-label="Timetable type">
+            <button class="seg-btn active" data-import-kind="auto" type="button">Auto-Detect</button>
+            <button class="seg-btn" data-import-kind="class" type="button">Class Timetable</button>
+            <button class="seg-btn" data-import-kind="exam" type="button">Exam &amp; Supervision</button>
+          </div>
+
+          <!-- File Drop / Tap Zone -->
+          <label for="timetable-file-input" class="upload-dropzone" id="upload-dropzone">
+            <input id="timetable-file-input" type="file" accept=".csv,.tsv,.xlsx,.xls,.pdf,.json,image/*" class="sr-only" />
+            <div class="upload-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/>
+                <line x1="12" y1="3" x2="12" y2="15"/>
+              </svg>
+            </div>
+            <strong>Tap to Choose File or Photo</strong>
+            <span>Supports .xlsx, .xls, .csv, .pdf, .jpg, .png, .json</span>
+          </label>
+
+          <div id="upload-progress-box" class="progress-box hidden">
+            <div class="progress-row">
+              <span id="upload-progress-label">Reading file...</span>
+              <span id="upload-progress-pct"></span>
+            </div>
+            <div class="progress-bar"><div id="upload-progress-fill" class="progress-fill"></div></div>
+          </div>
+
+          <!-- Paste Text / Table -->
+          <div class="divider-label"><span>OR PASTE SCHEDULE TEXT / TABLE</span></div>
+          <textarea id="paste-schedule-input" class="text-area" rows="5" placeholder="Paste rows from Excel, WhatsApp, or email, e.g.:&#10;15/12/2026 | 10:00-13:00 | Data Structures | Hall 204 | Prof. A. Sharma | Supervisor&#10;Monday | 09:00-10:00 | Operating Systems | Room 302 | TY-CS | Prof. A. Sharma"></textarea>
+          <div class="btn-row">
+            <button id="btn-parse-text" class="btn btn-primary" type="button">Parse Pasted Text</button>
+            <button id="btn-load-demo" class="btn btn-secondary" type="button">Load Demo Data</button>
+          </div>
+
+          <div class="template-links">
+            <span>Need a clean format?</span>
+            <button id="btn-dl-class-tpl" class="btn-text" type="button">Class CSV Template</button>
+            <button id="btn-dl-exam-tpl" class="btn-text" type="button">Exam Roster CSV Template</button>
+          </div>
+        </div>
+
+        <!-- Sheet Selector / Raw OCR Text (when applicable) -->
+        <div id="sheet-select-card" class="card hidden">
+          <div class="card-header-row">
+            <h3 class="card-title">Extracted Source</h3>
+            <select id="sheet-select" class="select-input hidden"></select>
+          </div>
+          <details id="raw-extract-details">
+            <summary>View / edit raw extracted text (useful for photos or PDFs)</summary>
+            <textarea id="raw-extracted-text" class="text-area" rows="6"></textarea>
+            <button id="btn-reparse-raw" class="btn btn-secondary btn-sm" type="button">Re-Parse Edited Text</button>
+          </details>
+        </div>
+
+        <!-- Column Mapping & Preview Card -->
+        <div id="import-preview-card" class="card hidden">
+          <div class="card-header-row">
+            <div>
+              <h3 class="card-title">Review Parsed Entries (<span id="preview-count">0</span>)</h3>
+              <p id="preview-kind-note" class="muted-text"></p>
+            </div>
+            <select id="preview-target-type" class="select-input">
+              <option value="class">Save as Class Timetable</option>
+              <option value="exam">Save as Exam / Supervision</option>
+            </select>
+          </div>
+
+          <div id="column-mapper-wrap" class="mapper-grid hidden"></div>
+
+          <div class="import-mode-row">
+            <label><input type="radio" name="import-merge-mode" value="append" checked /> Add to existing schedule</label>
+            <label><input type="radio" name="import-merge-mode" value="replace" /> Replace existing of this type</label>
+          </div>
+
+          <div id="preview-rows-list" class="preview-list"></div>
+
+          <div class="btn-row sticky-import-actions">
+            <button id="btn-cancel-import" class="btn btn-secondary" type="button">Discard</button>
+            <button id="btn-confirm-import" class="btn btn-primary" type="button">Save to My Schedule</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: SAVED SCHEDULES -->
+      <section id="tab-schedules" class="tab-panel" aria-label="All Schedules">
+        <div class="card">
+          <div class="card-header-row">
+            <h2 class="card-title">Manage Schedules</h2>
+            <button id="btn-quick-add-entry" class="btn btn-primary btn-sm" type="button">+ Add Entry</button>
+          </div>
+          <div class="segmented-control" role="tablist">
+            <button class="seg-btn active" data-sched-view="classes" type="button">Class Timetable</button>
+            <button class="seg-btn" data-sched-view="exams" type="button">Exam &amp; Supervision</button>
+          </div>
+          <div class="filter-bar">
+            <input id="sched-search-input" type="search" class="input-field" placeholder="Filter by subject, room, faculty, or date..." />
+            <label class="toggle-mini">
+              <input id="chk-sched-only-mine" type="checkbox" />
+              <span>Only Mine</span>
+            </label>
+          </div>
+        </div>
+
+        <div id="schedules-list-container" class="stack-list"></div>
+      </section>
+
+      <!-- TAB 4: TO-DO & REMINDERS -->
+      <section id="tab-todo" class="tab-panel" aria-label="To-Do and Reminders">
+        <div class="card">
+          <div class="card-header-row">
+            <div>
+              <h2 class="card-title">To-Do &amp; Reminders</h2>
+              <p class="muted-text">Stay ahead of lectures, paper setting, and exam duties.</p>
+            </div>
+            <button id="btn-new-todo" class="btn btn-primary btn-sm" type="button">+ New Task</button>
+          </div>
+
+          <div class="quick-date-chips">
+            <button class="chip active" data-todo-filter="pending" type="button">Pending</button>
+            <button class="chip" data-todo-filter="today" type="button">Due Today</button>
+            <button class="chip" data-todo-filter="high" type="button">High Priority</button>
+            <button class="chip" data-todo-filter="completed" type="button">Completed</button>
+            <button class="chip" data-todo-filter="all" type="button">All</button>
+          </div>
+
+          <div class="notif-status-bar">
+            <span id="notif-permission-text">Browser Alerts: Checking...</span>
+            <div class="notif-actions">
+              <button id="btn-enable-notifs" class="btn-text" type="button">Enable Alerts</button>
+              <button id="btn-export-ics" class="btn-text" type="button">Export .ICS Calendar</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Auto-suggested reminders from upcoming schedule -->
+        <div id="suggested-reminders-card" class="card hidden">
+          <h3 class="card-title-sm">Smart Suggestions from Your Schedule</h3>
+          <div id="suggested-reminders-list" class="stack-list"></div>
+        </div>
+
+        <div id="todo-list-container" class="stack-list"></div>
+      </section>
+
+      <!-- TAB 5: PROFILE & SETTINGS -->
+      <section id="tab-profile" class="tab-panel" aria-label="Profile and Settings">
+        <div class="card">
+          <h2 class="card-title">My Faculty Profile</h2>
+          <p class="muted-text">
+            Used to highlight <strong>your lectures</strong> and <strong>your supervision duties</strong> automatically when you upload department timetables.
+          </p>
+          <form id="profile-form" class="form-stack">
+            <label class="field">
+              <span>Full Name (as written in timetables)</span>
+              <input id="prof-name" type="text" class="input-field" placeholder="e.g., Prof. A. Sharma" />
+            </label>
+            <label class="field">
+              <span>Faculty Code / Initials / Aliases (comma-separated)</span>
+              <input id="prof-aliases" type="text" class="input-field" placeholder="e.g., AS, A. Sharma, Dr. Sharma" />
+            </label>
+            <label class="field">
+              <span>Department</span>
+              <input id="prof-dept" type="text" class="input-field" placeholder="e.g., Computer Science" />
+            </label>
+            <div class="two-col">
+              <label class="field">
+                <span>Lecture Reminder Lead</span>
+                <select id="prof-lecture-lead" class="select-input">
+                  <option value="0">Off</option>
+                  <option value="10">10 min before</option>
+                  <option value="15" selected>15 min before</option>
+                  <option value="30">30 min before</option>
+                  <option value="60">1 hour before</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Exam Duty Reminder Lead</span>
+                <select id="prof-exam-lead" class="select-input">
+                  <option value="0">Off</option>
+                  <option value="30">30 min before</option>
+                  <option value="60" selected>1 hour before</option>
+                  <option value="120">2 hours before</option>
+                  <option value="1440">1 day before</option>
+                </select>
+              </label>
+            </div>
+            <label class="checkbox-field">
+              <input id="prof-hide-classes-on-exam" type="checkbox" />
+              <span>Note when exam duties overlap regular class lectures</span>
+            </label>
+            <button type="submit" class="btn btn-primary">Save Profile</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">Install on Mobile Phone</h2>
+          <ul class="clean-list">
+            <li><strong>Android (Chrome / Edge):</strong> Tap the browser menu (&#8942;) &rarr; <em>Add to Home screen</em> or <em>Install app</em>.</li>
+            <li><strong>iPhone / iPad (Safari):</strong> Tap the Share button &rarr; <em>Add to Home Screen</em>.</li>
+            <li><strong>Calendar Alarms:</strong> Use <em>Export .ICS Calendar</em> in To-Do to sync duties &amp; reminders with your phone's native Calendar app for lock-screen alarms even when closed.</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">Backup &amp; Data</h2>
+          <p class="muted-text">All schedules, tasks, and settings are stored privately on your device.</p>
+          <div class="btn-row">
+            <button id="btn-export-backup" class="btn btn-secondary" type="button">Export JSON Backup</button>
+            <label class="btn btn-secondary file-btn">
+              Import Backup
+              <input id="input-import-backup" type="file" accept=".json" class="sr-only" />
+            </label>
+          </div>
+          <div class="btn-row mt-sm">
+            <button id="btn-reset-demo" class="btn btn-secondary" type="button">Restore Demo Data</button>
+            <button id="btn-clear-all" class="btn btn-danger" type="button">Clear All Data</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Navigation Bar -->
+    <nav class="bottom-nav" aria-label="Primary Navigation">
+      <button class="nav-item active" data-tab="day" type="button">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
+          <line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/>
+          <line x1="3" y1="10" x2="21" y2="10"/>
+        </svg>
+        <span>Day</span>
+      </button>
+      <button class="nav-item" data-tab="upload" type="button">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+        <span>Upload</span>
+      </button>
+      <button class="nav-item" data-tab="schedules" type="button">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/>
+          <line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
+        </svg>
+        <span>Timetable</span>
+      </button>
+      <button class="nav-item" data-tab="todo" type="button">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="9 11 12 14 22 4"/>
+          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+        </svg>
+        <span>To-Do</span>
+        <span id="nav-todo-count" class="nav-badge hidden">0</span>
+      </button>
+      <button class="nav-item" data-tab="profile" type="button">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+          <circle cx="12" cy="7" r="4"/>
+        </svg>
+        <span>Profile</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- MODAL: Add / Edit To-Do Task -->
+  <div id="modal-todo" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-todo-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3 id="modal-todo-title">New Task / Reminder</h3>
+        <button class="modal-close" data-close-modal="modal-todo" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form id="todo-form" class="form-stack">
+        <input id="todo-id" type="hidden" />
+        <label class="field">
+          <span>Task Title *</span>
+          <input id="todo-title" type="text" class="input-field" required placeholder="e.g., Collect sealed exam packets from Exam Cell" />
+        </label>
+        <div class="two-col">
+          <label class="field">
+            <span>Due Date</span>
+            <input id="todo-date" type="date" class="input-field" />
+          </label>
+          <label class="field">
+            <span>Time</span>
+            <input id="todo-time" type="time" class="input-field" />
+          </label>
+        </div>
+        <div class="two-col">
+          <label class="field">
+            <span>Category</span>
+            <select id="todo-category" class="select-input">
+              <option value="Exam Duty">Exam Duty</option>
+              <option value="Lecture Prep">Lecture Prep</option>
+              <option value="Paper Checking">Paper Checking</option>
+              <option value="Admin">Admin</option>
+              <option value="Personal">Personal</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Priority</span>
+            <select id="todo-priority" class="select-input">
+              <option value="high">High</option>
+              <option value="medium" selected>Medium</option>
+              <option value="low">Low</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">
+          <span>Reminder Alert</span>
+          <select id="todo-remind" class="select-input">
+            <option value="none">No reminder</option>
+            <option value="0">At exact due time</option>
+            <option value="15" selected>15 minutes before</option>
+            <option value="30">30 minutes before</option>
+            <option value="60">1 hour before</option>
+            <option value="1440">1 day before</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Notes</span>
+          <textarea id="todo-notes" class="text-area" rows="2" placeholder="Room details, batch, or checklist..."></textarea>
+        </label>
+        <div class="btn-row">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-todo">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Task</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Add / Edit Schedule Entry -->
+  <div id="modal-entry" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-entry-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3 id="modal-entry-title">Add Schedule Entry</h3>
+        <button class="modal-close" data-close-modal="modal-entry" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form id="entry-form" class="form-stack">
+        <input id="entry-id" type="hidden" />
+        <label class="field">
+          <span>Schedule Type</span>
+          <select id="entry-kind" class="select-input">
+            <option value="class">Class Lecture (Weekly Day)</option>
+            <option value="exam">Exam / Supervision Duty (Specific Date)</option>
+          </select>
+        </label>
+        <div class="two-col">
+          <label class="field" id="entry-day-wrap">
+            <span>Day of Week</span>
+            <select id="entry-day" class="select-input">
+              <option value="Monday">Monday</option>
+              <option value="Tuesday">Tuesday</option>
+              <option value="Wednesday">Wednesday</option>
+              <option value="Thursday">Thursday</option>
+              <option value="Friday">Friday</option>
+              <option value="Saturday">Saturday</option>
+              <option value="Sunday">Sunday</option>
+            </select>
+          </label>
+          <label class="field hidden" id="entry-date-wrap">
+            <span>Exam Date *</span>
+            <input id="entry-date" type="date" class="input-field" />
+          </label>
+          <label class="field">
+            <span>Time / Slot *</span>
+            <input id="entry-time" type="text" class="input-field" required placeholder="e.g., 10:00 - 11:00" />
+          </label>
+        </div>
+        <label class="field">
+          <span>Subject / Exam Name *</span>
+          <input id="entry-subject" type="text" class="input-field" required placeholder="e.g., Operating Systems" />
+        </label>
+        <div class="two-col">
+          <label class="field">
+            <span>Room / Exam Hall *</span>
+            <input id="entry-room" type="text" class="input-field" required placeholder="e.g., Hall 204 / Lab 3" />
+          </label>
+          <label class="field">
+            <span id="entry-batch-label">Class / Batch</span>
+            <input id="entry-batch" type="text" class="input-field" placeholder="e.g., TY-CS / Morning" />
+          </label>
+        </div>
+        <div class="two-col">
+          <label class="field">
+            <span>Faculty / Supervisor *</span>
+            <input id="entry-faculty" type="text" class="input-field" required placeholder="e.g., Prof. A. Sharma" />
+          </label>
+          <label class="field" id="entry-role-wrap">
+            <span>Duty Role</span>
+            <input id="entry-role" type="text" class="input-field" placeholder="e.g., Supervisor, Reliever, Lecture" />
+          </label>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-entry">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Entry</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script defer src="./js/store.js"></script>
+  <script defer src="./js/parsers.js"></script>
+  <script defer src="./js/reminders.js"></script>
+  <script defer src="./js/app.js"></script>
+</body>
+</html>
