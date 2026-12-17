@@ -1,6 +1,6 @@
 {
   "appId": "com.dutyday.timetable",
-  "appName": "DutyDay",
+  "appName": "ExamHub",
   "webDir": "www",
   "server": {
     "androidScheme": "https"

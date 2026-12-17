@@ -148,6 +148,7 @@
     headers.forEach((h, idx) => {
       const low = String(h || '').trim().toLowerCase().replace(/[_-]+/g, ' ');
       if (map.date === undefined && (low.includes('date') || low === 'dt')) map.date = idx;
+      else if (map.examType === undefined && (low.includes('exam type') || low.includes('type of exam') || low.includes('exam') || low.includes('category'))) map.examType = idx;
       else if (map.session === undefined && (low.includes('session') || low.includes('shift') || low.includes('morning') || low.includes('evening'))) map.session = idx;
       else if (map.day === undefined && low.includes('day')) map.day = idx;
       else if (map.time === undefined && (low.includes('time') || low.includes('slot') || low.includes('period'))) map.time = idx;
@@ -159,20 +160,19 @@
 
   function looksLikeHeaderRow(row) {
     const joined = row.map(c => String(c || '').toLowerCase()).join(' ');
-    const keywords = ['date', 'morning', 'evening', 'session', 'day', 'time', 'branch', 'lecture', 'lab', 'type'];
+    const keywords = ['date', 'exam', 'morning', 'evening', 'session', 'day', 'time', 'branch', 'lecture', 'lab', 'type'];
     let hits = 0;
     keywords.forEach(k => { if (joined.includes(k)) hits++; });
     return hits >= 2;
   }
 
   function tryParseMatrix(rows, preferredKind) {
-    if (rows.length < 2) return null;
+    if (rows.length < 2 || preferredKind === 'exam') return null;
     const header = rows[0].map(c => String(c || '').trim());
     const timeHeaderCount = header.slice(1).filter(h => !!extractTimeToken(h)).length;
     const dayHeaderCount = header.slice(1).filter(h => !!Store.normalizeDayName(h)).length;
 
-    // Columns = Time slots, Rows = Days
-    if (timeHeaderCount >= 2 && preferredKind !== 'exam') {
+    if (timeHeaderCount >= 2) {
       const entries = [];
       for (let r = 1; r < rows.length; r++) {
         const day = Store.normalizeDayName(rows[r][0]);
@@ -191,8 +191,7 @@
       }
     }
 
-    // Columns = Days, Rows = Time slots
-    if (dayHeaderCount >= 3 && preferredKind !== 'exam') {
+    if (dayHeaderCount >= 3) {
       const entries = [];
       for (let r = 1; r < rows.length; r++) {
         const slot = extractTimeToken(rows[r][0]) || String(rows[r][0] || '').trim();
@@ -230,6 +229,7 @@
 
       rawItems.push({
         date: isoDate,
+        examType: get('examType') || get('type') || 'End Sem',
         session: rawSession ? Store.normalizeSession(rawSession) : 'Morning',
         day: Store.normalizeDayName(get('day')) || (isoDate ? Store.getWeekdayName(isoDate) : ''),
         time: get('time'),
@@ -246,6 +246,7 @@
       if (detectedKind === 'exam') {
         return {
           date: item.date,
+          examType: item.examType || 'End Sem',
           session: item.session || 'Morning'
         };
       }
@@ -280,11 +281,29 @@
       const sessionMatch = joined.match(/\b(morning|evening|afternoon)\b/i);
       const time = extractTimeToken(joined);
 
-      // Exam line if date or Morning/Evening present (unless forced class)
       if ((iso || sessionMatch) && preferredKind !== 'class') {
         if (iso) {
+          const leftovers = [];
+          cells.forEach(c => {
+            const v = String(c || '').trim();
+            if (!v) return;
+            if (normalizeDateString(v) === iso) return;
+            if (/^(morning|evening|afternoon)$/i.test(v)) return;
+            leftovers.push(v);
+          });
+          let examType = leftovers.join(' ').trim();
+          if (cells.length === 1) {
+            examType = joined
+              .replace(/\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/g, '')
+              .replace(/\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}/g, '')
+              .replace(/\b(morning|evening|afternoon)\b/gi, '')
+              .replace(/[|]/g, ' ')
+              .replace(/\s+/g, ' ')
+              .trim();
+          }
           examEntries.push({
             date: iso,
+            examType: examType || 'End Sem',
             session: sessionMatch ? Store.normalizeSession(sessionMatch[1]) : 'Morning'
           });
           return;
@@ -475,12 +494,12 @@
       'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js',
       () => typeof window.Tesseract !== 'undefined'
     );
-    onProgress('Enhancing timetable image...', 25);
+    onProgress('Enhancing image...', 25);
     const canvas = await preprocessImageForOCR(file);
     const result = await window.Tesseract.recognize(canvas, 'eng', {
       logger: m => {
         if (m && m.status === 'recognizing text' && typeof m.progress === 'number') {
-          onProgress('Reading timetable text (OCR)...', 30 + Math.round(m.progress * 68));
+          onProgress('Reading text (OCR)...', 30 + Math.round(m.progress * 68));
         }
       }
     });

@@ -1,15 +1,16 @@
 (function () {
-  const STORAGE_KEY = 'dutyday_state_v2';
+  const STORAGE_KEY = 'dutyday_state_v3';
   const DAYS_OF_WEEK = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-  const ACTIVITY_PRESETS = [
-    { key: 'Exam Forms', label: 'Exam Forms', defaultRange: true },
-    { key: 'Semester', label: 'Semester Start / End', defaultRange: true },
-    { key: 'Diwali Vacation', label: 'Diwali Vacation', defaultRange: true },
-    { key: 'Summer Vacation', label: 'Summer Vacation', defaultRange: true },
-    { key: 'Mid Exam', label: 'Mid Exam', defaultRange: true },
-    { key: 'Custom Activity', label: 'Other / Custom', defaultRange: false }
+  const EXAM_TYPE_PRESETS = ['End Sem', 'Mid Exam', 'Practical', 'Internal', 'Remedial', 'Viva'];
+  const COLLEGE_PRESETS = [
+    'Exam Forms',
+    'Semester Start / End',
+    'Diwali Vacation',
+    'Summer Vacation',
+    'Mid Exam',
+    'Other'
   ];
 
   function pad2(n) {
@@ -128,57 +129,56 @@
       classes.push({ id: uid('cls'), day: tomorrowWeekday, time: '09:00 - 10:00', branch: 'CSE', type: 'Lecture' });
     }
 
-    // Simplified Exam Schedule: only Exam Date + Morning / Evening
+    // Exam: Date of Exam, Type of Exam, Session of Exam
     const exams = [
-      { id: uid('exm'), date: today, session: 'Morning' },
-      { id: uid('exm'), date: tomorrow, session: 'Evening' },
-      { id: uid('exm'), date: dayPlus2, session: 'Morning' },
-      { id: uid('exm'), date: dayPlus5, session: 'Evening' }
+      { id: uid('exm'), date: today, examType: 'End Sem', session: 'Morning' },
+      { id: uid('exm'), date: tomorrow, examType: 'Practical', session: 'Evening' },
+      { id: uid('exm'), date: dayPlus2, examType: 'Mid Exam', session: 'Morning' },
+      { id: uid('exm'), date: dayPlus5, examType: 'Remedial', session: 'Evening' }
     ];
 
-    // Academic Activities (Exam forms, Semester, Diwali Vacation, Summer Vacation, Mid Exam, etc.)
-    const activities = [
+    // College Reminders
+    const collegeReminders = [
       {
-        id: uid('act'),
+        id: uid('col'),
         category: 'Exam Forms',
-        title: 'Exam Form Submission Window',
+        title: 'Exam Form Submission',
         startDate: today,
         endDate: dayPlus5,
         remindDaysBefore: 1,
-        notes: 'Submit regular & backlog exam forms before deadline',
+        notes: 'Regular & backlog exam form window',
         completed: false
       },
       {
-        id: uid('act'),
+        id: uid('col'),
         category: 'Mid Exam',
-        title: 'Mid-Semester Exam Week',
+        title: 'Mid Exam Dates',
         startDate: dayPlus10,
         endDate: dayPlus18,
         remindDaysBefore: 2,
-        notes: 'Mid exam starts and ends',
+        notes: 'Mid-semester exam window',
         completed: false
       }
     ];
 
-    const todos = [
+    // Personal Reminders
+    const personalReminders = [
       {
-        id: uid('todo'),
-        title: 'Prepare lab practical handouts',
+        id: uid('per'),
+        title: 'Finalize question paper seal check',
         date: today,
         time: '09:30',
-        category: 'Class Work',
         priority: 'high',
         remindMinutes: 15,
-        notes: 'Print batch sheets',
+        notes: 'Before morning session starts',
         completed: false,
         firedAt: null
       },
       {
-        id: uid('todo'),
-        title: 'Verify exam form entries',
+        id: uid('per'),
+        title: 'Check lab attendance register',
         date: tomorrow,
         time: '11:00',
-        category: 'Exam Forms',
         priority: 'medium',
         remindMinutes: 30,
         notes: '',
@@ -188,7 +188,7 @@
     ];
 
     return {
-      version: 2,
+      version: 3,
       theme: 'light',
       settings: {
         examMorningTime: '09:30',
@@ -198,8 +198,8 @@
       },
       classes,
       exams,
-      activities,
-      todos,
+      collegeReminders,
+      personalReminders,
       firedReminders: {}
     };
   }
@@ -207,27 +207,61 @@
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) {
-        const demo = createDemoData();
-        saveState(demo);
-        return demo;
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          version: 3,
+          theme: parsed.theme || 'light',
+          settings: Object.assign({
+            examMorningTime: '09:30',
+            examEveningTime: '14:00',
+            lectureLeadMinutes: 15,
+            examLeadMinutes: 60
+          }, parsed.settings || {}),
+          classes: Array.isArray(parsed.classes) ? parsed.classes : [],
+          exams: Array.isArray(parsed.exams) ? parsed.exams.map(e => ({
+            id: e.id || uid('exm'),
+            date: e.date || '',
+            examType: e.examType || 'Regular',
+            session: normalizeSession(e.session)
+          })) : [],
+          collegeReminders: Array.isArray(parsed.collegeReminders) ? parsed.collegeReminders : [],
+          personalReminders: Array.isArray(parsed.personalReminders) ? parsed.personalReminders : [],
+          firedReminders: parsed.firedReminders || {}
+        };
       }
-      const parsed = JSON.parse(raw);
-      return {
-        version: 2,
-        theme: parsed.theme || 'light',
-        settings: Object.assign({
-          examMorningTime: '09:30',
-          examEveningTime: '14:00',
-          lectureLeadMinutes: 15,
-          examLeadMinutes: 60
-        }, parsed.settings || {}),
-        classes: Array.isArray(parsed.classes) ? parsed.classes : [],
-        exams: Array.isArray(parsed.exams) ? parsed.exams : [],
-        activities: Array.isArray(parsed.activities) ? parsed.activities : [],
-        todos: Array.isArray(parsed.todos) ? parsed.todos : [],
-        firedReminders: parsed.firedReminders || {}
-      };
+
+      // Migrate from v2 if user already saved data
+      const v2Raw = localStorage.getItem('dutyday_state_v2');
+      if (v2Raw) {
+        const v2 = JSON.parse(v2Raw);
+        const migrated = {
+          version: 3,
+          theme: v2.theme || 'light',
+          settings: Object.assign({
+            examMorningTime: '09:30',
+            examEveningTime: '14:00',
+            lectureLeadMinutes: 15,
+            examLeadMinutes: 60
+          }, v2.settings || {}),
+          classes: Array.isArray(v2.classes) ? v2.classes : [],
+          exams: Array.isArray(v2.exams) ? v2.exams.map(e => ({
+            id: e.id || uid('exm'),
+            date: e.date || '',
+            examType: e.examType || 'Regular',
+            session: normalizeSession(e.session)
+          })) : [],
+          collegeReminders: Array.isArray(v2.activities) ? v2.activities : [],
+          personalReminders: Array.isArray(v2.todos) ? v2.todos : [],
+          firedReminders: v2.firedReminders || {}
+        };
+        saveState(migrated);
+        return migrated;
+      }
+
+      const demo = createDemoData();
+      saveState(demo);
+      return demo;
     } catch (e) {
       console.error('Failed to load state:', e);
       return createDemoData();
@@ -246,7 +280,8 @@
   window.DutyDay.Store = {
     DAYS_OF_WEEK,
     SHORT_DAYS,
-    ACTIVITY_PRESETS,
+    EXAM_TYPE_PRESETS,
+    COLLEGE_PRESETS,
     toISODate,
     parseISODate,
     addDaysISO,

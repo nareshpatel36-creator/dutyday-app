@@ -1,7 +1,7 @@
 {
-  "name": "DutyDay — Timetable & Exam Duty",
-  "short_name": "DutyDay",
-  "description": "Mobile-first class timetable, exam supervision roster, reminders, and to-do planner.",
+  "name": "ExamHub — Exam, Class & Reminders",
+  "short_name": "ExamHub",
+  "description": "4-square mobile planner for Exam Dates, Class Time Table, College Reminders, and Personal Reminders.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

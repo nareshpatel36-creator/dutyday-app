@@ -42,7 +42,7 @@
               body,
               icon: './icons/icon-192.svg',
               badge: './icons/icon-192.svg',
-              tag: `dutyday-${title}`
+              tag: `examhub-${title}`
             });
             return;
           }
@@ -60,23 +60,22 @@
     const todayWeekday = Store.getWeekdayName(todayISO);
     let dirty = false;
 
-    // 1. To-Do reminders
-    state.todos.forEach(todo => {
-      if (todo.completed || todo.firedAt || !todo.date) return;
-      if (todo.remindMinutes === 'none' || todo.remindMinutes === null || todo.remindMinutes === undefined) return;
-      const hhmm = todo.time || '09:00';
-      const dueMs = buildEventTimestamp(todo.date, hhmm);
+    // 1. Personal Reminders
+    state.personalReminders.forEach(item => {
+      if (item.completed || item.firedAt || !item.date) return;
+      if (item.remindMinutes === 'none' || item.remindMinutes === null || item.remindMinutes === undefined) return;
+      const hhmm = item.time || '09:00';
+      const dueMs = buildEventTimestamp(item.date, hhmm);
       if (!dueMs) return;
-      const offsetMs = Number(todo.remindMinutes) * 60 * 1000;
-      const triggerMs = dueMs - offsetMs;
+      const triggerMs = dueMs - Number(item.remindMinutes) * 60 * 1000;
       if (now >= triggerMs && now <= dueMs + 12 * 3600 * 1000) {
-        todo.firedAt = now;
+        item.firedAt = now;
         dirty = true;
-        sendAlert(`To-Do: ${todo.title}`, `${todo.date} at ${hhmm}${todo.notes ? ' — ' + todo.notes : ''}`, onInAppBanner);
+        sendAlert(`Personal: ${item.title}`, `${item.date} at ${hhmm}${item.notes ? ' — ' + item.notes : ''}`, onInAppBanner);
       }
     });
 
-    // 2. Class Timetable reminders
+    // 2. Class Timetable Reminders
     const lecLead = Number(state.settings.lectureLeadMinutes || 0);
     if (lecLead > 0) {
       state.classes.forEach(cls => {
@@ -89,16 +88,12 @@
         if (!state.firedReminders[fireKey] && now >= triggerMs && now <= startMs + 10 * 60 * 1000) {
           state.firedReminders[fireKey] = now;
           dirty = true;
-          sendAlert(
-            `${cls.type || 'Lecture'} (${cls.branch || 'Class'})`,
-            `${cls.time} • Starting soon`,
-            onInAppBanner
-          );
+          sendAlert(`${cls.type || 'Lecture'} (${cls.branch || 'Class'})`, `${cls.time} • Starting soon`, onInAppBanner);
         }
       });
     }
 
-    // 3. Exam Schedule reminders (Date + Morning/Evening)
+    // 3. Exam Reminders (Date, Type of Exam, Morning/Evening Session)
     const examLead = Number(state.settings.examLeadMinutes || 0);
     if (examLead > 0) {
       state.exams.forEach(ex => {
@@ -114,7 +109,7 @@
           state.firedReminders[fireKey] = now;
           dirty = true;
           sendAlert(
-            `Exam Schedule (${ex.session})`,
+            `${ex.examType || 'Exam'} (${ex.session})`,
             `${Store.formatDisplayDate(ex.date)} • ${ex.session} Session (${hhmm})`,
             onInAppBanner
           );
@@ -122,27 +117,26 @@
       });
     }
 
-    // 4. Academic Activity reminders (Start & End dates)
-    state.activities.forEach(act => {
-      if (act.completed || act.remindDaysBefore === 'none' || act.remindDaysBefore === undefined) return;
-      const daysBefore = Number(act.remindDaysBefore || 0);
-
+    // 4. College Reminders (Start & End milestones)
+    state.collegeReminders.forEach(col => {
+      if (col.completed || col.remindDaysBefore === 'none' || col.remindDaysBefore === undefined) return;
+      const daysBefore = Number(col.remindDaysBefore || 0);
       const milestones = [];
-      if (act.startDate) milestones.push({ kind: 'start', date: act.startDate, label: 'starts' });
-      if (act.endDate && act.endDate !== act.startDate) milestones.push({ kind: 'end', date: act.endDate, label: 'ends' });
+      if (col.startDate) milestones.push({ kind: 'start', date: col.startDate, label: 'starts' });
+      if (col.endDate && col.endDate !== col.startDate) milestones.push({ kind: 'end', date: col.endDate, label: 'ends' });
 
       milestones.forEach(ms => {
         const targetMs = buildEventTimestamp(ms.date, '09:00');
         if (!targetMs) return;
         const triggerMs = targetMs - daysBefore * 86400 * 1000;
-        const fireKey = `act_${ms.kind}_${ms.date}_${act.id}`;
+        const fireKey = `col_${ms.kind}_${ms.date}_${col.id}`;
         if (!state.firedReminders[fireKey] && now >= triggerMs && now <= targetMs + 12 * 3600 * 1000) {
           state.firedReminders[fireKey] = now;
           dirty = true;
           const whenText = daysBefore === 0 ? 'today' : `on ${Store.formatDisplayDate(ms.date)}`;
           sendAlert(
-            `${act.category}: ${act.title}`,
-            `${act.title} ${ms.label} ${whenText}.${act.notes ? ' ' + act.notes : ''}`,
+            `${col.category}: ${col.title}`,
+            `${col.title} ${ms.label} ${whenText}.${col.notes ? ' ' + col.notes : ''}`,
             onInAppBanner
           );
         }
@@ -156,11 +150,10 @@
     const lines = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
-      'PRODID:-//DutyDay//Timetable & Academic Planner//EN',
+      'PRODID:-//ExamHub//Timetable & Academic Planner//EN',
       'CALSCALE:GREGORIAN'
     ];
 
-    // Exams
     state.exams.filter(ex => ex.date).forEach(ex => {
       const hhmm = ex.session === 'Evening'
         ? (state.settings.examEveningTime || '14:00')
@@ -169,53 +162,51 @@
       const dEnd = new Date(dStart.getTime() + 3 * 3600 * 1000);
       const alarmMin = Number(state.settings.examLeadMinutes || 60);
       lines.push('BEGIN:VEVENT');
-      lines.push(`UID:${ex.id}@dutyday.local`);
+      lines.push(`UID:${ex.id}@examhub.local`);
       lines.push(`DTSTART:${toICSDateTime(dStart)}`);
       lines.push(`DTEND:${toICSDateTime(dEnd)}`);
-      lines.push(`SUMMARY:${escapeICS(`Exam (${ex.session})`)}`);
+      lines.push(`SUMMARY:${escapeICS(`${ex.examType || 'Exam'} (${ex.session})`)}`);
       if (alarmMin > 0) {
         lines.push('BEGIN:VALARM');
         lines.push(`TRIGGER:-PT${alarmMin}M`);
         lines.push('ACTION:DISPLAY');
-        lines.push(`DESCRIPTION:${escapeICS(`Exam ${ex.session} session`)}`);
+        lines.push(`DESCRIPTION:${escapeICS(`${ex.examType || 'Exam'} ${ex.session} session`)}`);
         lines.push('END:VALARM');
       }
       lines.push('END:VEVENT');
     });
 
-    // Academic Activities (Start & End)
-    state.activities.forEach(act => {
-      if (!act.startDate) return;
-      const dStart = new Date(buildEventTimestamp(act.startDate, '09:00'));
-      const dEnd = new Date(buildEventTimestamp(act.endDate || act.startDate, '18:00'));
+    state.collegeReminders.forEach(col => {
+      if (!col.startDate) return;
+      const dStart = new Date(buildEventTimestamp(col.startDate, '09:00'));
+      const dEnd = new Date(buildEventTimestamp(col.endDate || col.startDate, '18:00'));
       lines.push('BEGIN:VEVENT');
-      lines.push(`UID:${act.id}@dutyday.local`);
+      lines.push(`UID:${col.id}@examhub.local`);
       lines.push(`DTSTART:${toICSDateTime(dStart)}`);
       lines.push(`DTEND:${toICSDateTime(dEnd)}`);
-      lines.push(`SUMMARY:${escapeICS(`[${act.category}] ${act.title}`)}`);
-      if (act.notes) lines.push(`DESCRIPTION:${escapeICS(act.notes)}`);
-      if (act.remindDaysBefore !== 'none') {
-        const mins = Math.max(15, Number(act.remindDaysBefore || 1) * 1440);
+      lines.push(`SUMMARY:${escapeICS(`[${col.category}] ${col.title}`)}`);
+      if (col.notes) lines.push(`DESCRIPTION:${escapeICS(col.notes)}`);
+      if (col.remindDaysBefore !== 'none') {
+        const mins = Math.max(15, Number(col.remindDaysBefore || 1) * 1440);
         lines.push('BEGIN:VALARM');
         lines.push(`TRIGGER:-PT${mins}M`);
         lines.push('ACTION:DISPLAY');
-        lines.push(`DESCRIPTION:${escapeICS(act.title)}`);
+        lines.push(`DESCRIPTION:${escapeICS(col.title)}`);
         lines.push('END:VALARM');
       }
       lines.push('END:VEVENT');
     });
 
-    // To-Dos
-    state.todos.filter(t => !t.completed && t.date).forEach(t => {
+    state.personalReminders.filter(t => !t.completed && t.date).forEach(t => {
       const hhmm = t.time || '09:00';
       const dStart = new Date(buildEventTimestamp(t.date, hhmm));
       const dEnd = new Date(dStart.getTime() + 30 * 60 * 1000);
       const alarmMin = t.remindMinutes !== 'none' ? Number(t.remindMinutes || 15) : 0;
       lines.push('BEGIN:VEVENT');
-      lines.push(`UID:${t.id}@dutyday.local`);
+      lines.push(`UID:${t.id}@examhub.local`);
       lines.push(`DTSTART:${toICSDateTime(dStart)}`);
       lines.push(`DTEND:${toICSDateTime(dEnd)}`);
-      lines.push(`SUMMARY:${escapeICS(`[To-Do] ${t.title}`)}`);
+      lines.push(`SUMMARY:${escapeICS(t.title)}`);
       if (t.notes) lines.push(`DESCRIPTION:${escapeICS(t.notes)}`);
       if (alarmMin > 0) {
         lines.push('BEGIN:VALARM');
