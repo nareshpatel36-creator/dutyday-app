@@ -1,7 +1,16 @@
 (function () {
-  const STORAGE_KEY = 'dutyday_state_v1';
+  const STORAGE_KEY = 'dutyday_state_v2';
   const DAYS_OF_WEEK = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+  const ACTIVITY_PRESETS = [
+    { key: 'Exam Forms', label: 'Exam Forms', defaultRange: true },
+    { key: 'Semester', label: 'Semester Start / End', defaultRange: true },
+    { key: 'Diwali Vacation', label: 'Diwali Vacation', defaultRange: true },
+    { key: 'Summer Vacation', label: 'Summer Vacation', defaultRange: true },
+    { key: 'Mid Exam', label: 'Mid Exam', defaultRange: true },
+    { key: 'Custom Activity', label: 'Other / Custom', defaultRange: false }
+  ];
 
   function pad2(n) {
     return String(n).padStart(2, '0');
@@ -29,6 +38,7 @@
   }
 
   function formatDisplayDate(iso) {
+    if (!iso) return '';
     const d = parseISODate(iso);
     return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   }
@@ -56,6 +66,20 @@
     return '';
   }
 
+  function normalizeSession(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    if (s.startsWith('eve') || s.includes('afternoon') || s.includes('pm') || s.includes('2nd')) {
+      return 'Evening';
+    }
+    return 'Morning';
+  }
+
+  function normalizeClassType(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    if (s.includes('lab') || s.includes('prac')) return 'Lab';
+    return 'Lecture';
+  }
+
   function parseTimeMinutes(timeStr) {
     if (!timeStr) return 9999;
     const match = String(timeStr).match(/(\d{1,2})[:.](\d{2})\s*(am|pm)?/i);
@@ -80,65 +104,103 @@
     const today = toISODate(new Date());
     const tomorrow = addDaysISO(today, 1);
     const dayPlus2 = addDaysISO(today, 2);
-    const dayPlus4 = addDaysISO(today, 4);
+    const dayPlus5 = addDaysISO(today, 5);
+    const dayPlus10 = addDaysISO(today, 10);
+    const dayPlus18 = addDaysISO(today, 18);
     const todayWeekday = getWeekdayName(today);
     const tomorrowWeekday = getWeekdayName(tomorrow);
 
     const classes = [
-      { id: uid('cls'), day: 'Monday', time: '09:00 - 10:00', subject: 'Operating Systems', room: 'Room 302', batch: 'TY-CS A', faculty: 'Prof. A. Sharma' },
-      { id: uid('cls'), day: 'Monday', time: '11:15 - 12:15', subject: 'Computer Networks Lab', room: 'Lab 2', batch: 'TY-CS B1', faculty: 'Prof. A. Sharma' },
-      { id: uid('cls'), day: 'Tuesday', time: '10:00 - 11:00', subject: 'Data Structures', room: 'Room 204', batch: 'SY-CS A', faculty: 'Prof. A. Sharma' },
-      { id: uid('cls'), day: 'Tuesday', time: '14:00 - 15:00', subject: 'Database Systems', room: 'Room 108', batch: 'SY-IT', faculty: 'Prof. R. Verma' },
-      { id: uid('cls'), day: 'Wednesday', time: '09:00 - 10:00', subject: 'Operating Systems', room: 'Room 302', batch: 'TY-CS A', faculty: 'Prof. A. Sharma' },
-      { id: uid('cls'), day: 'Thursday', time: '11:15 - 12:15', subject: 'Data Structures', room: 'Room 204', batch: 'SY-CS A', faculty: 'Prof. A. Sharma' },
-      { id: uid('cls'), day: 'Friday', time: '10:00 - 11:00', subject: 'OS Practical', room: 'Lab 1', batch: 'TY-CS A2', faculty: 'Prof. A. Sharma' },
-      { id: uid('cls'), day: 'Saturday', time: '09:30 - 10:30', subject: 'Project Mentoring', room: 'Seminar Hall', batch: 'BE-CS', faculty: 'Prof. A. Sharma' }
+      { id: uid('cls'), day: 'Monday', time: '09:00 - 10:00', branch: 'CSE', type: 'Lecture' },
+      { id: uid('cls'), day: 'Monday', time: '11:00 - 13:00', branch: 'CSE', type: 'Lab' },
+      { id: uid('cls'), day: 'Tuesday', time: '10:00 - 11:00', branch: 'IT', type: 'Lecture' },
+      { id: uid('cls'), day: 'Wednesday', time: '09:00 - 10:00', branch: 'CSE', type: 'Lecture' },
+      { id: uid('cls'), day: 'Thursday', time: '14:00 - 16:00', branch: 'ECE', type: 'Lab' },
+      { id: uid('cls'), day: 'Friday', time: '10:00 - 11:00', branch: 'CSE', type: 'Lecture' },
+      { id: uid('cls'), day: 'Saturday', time: '09:30 - 11:30', branch: 'IT', type: 'Lab' }
     ];
 
-    // Ensure today & tomorrow have at least one lecture for immediate first-launch clarity
-    if (!classes.some(c => c.day === todayWeekday && c.faculty.includes('Sharma'))) {
-      classes.push({ id: uid('cls'), day: todayWeekday, time: '10:00 - 11:00', subject: 'Operating Systems', room: 'Room 302', batch: 'TY-CS A', faculty: 'Prof. A. Sharma' });
+    if (!classes.some(c => c.day === todayWeekday)) {
+      classes.push({ id: uid('cls'), day: todayWeekday, time: '10:00 - 11:00', branch: 'CSE', type: 'Lecture' });
+      classes.push({ id: uid('cls'), day: todayWeekday, time: '14:00 - 16:00', branch: 'IT', type: 'Lab' });
     }
-    if (!classes.some(c => c.day === tomorrowWeekday && c.faculty.includes('Sharma'))) {
-      classes.push({ id: uid('cls'), day: tomorrowWeekday, time: '09:00 - 10:00', subject: 'Data Structures', room: 'Room 204', batch: 'SY-CS A', faculty: 'Prof. A. Sharma' });
+    if (!classes.some(c => c.day === tomorrowWeekday)) {
+      classes.push({ id: uid('cls'), day: tomorrowWeekday, time: '09:00 - 10:00', branch: 'CSE', type: 'Lecture' });
     }
 
+    // Simplified Exam Schedule: only Exam Date + Morning / Evening
     const exams = [
-      { id: uid('exm'), date: today, time: '10:00 - 13:00', subject: 'Data Structures (Sem III)', room: 'Hall 204', batch: 'Morning Session', faculty: 'Prof. A. Sharma', role: 'Senior Supervisor' },
-      { id: uid('exm'), date: today, time: '10:00 - 13:00', subject: 'Data Structures (Sem III)', room: 'Hall 205', batch: 'Morning Session', faculty: 'Prof. R. Verma', role: 'Jr. Supervisor' },
-      { id: uid('exm'), date: today, time: '10:00 - 13:00', subject: 'Discrete Math (Sem III)', room: 'Hall 101', batch: 'Morning Session', faculty: 'Dr. K. Patel', role: 'Supervisor' },
-      { id: uid('exm'), date: today, time: '14:30 - 17:30', subject: 'Computer Graphics (Sem V)', room: 'Hall 301', batch: 'Afternoon Session', faculty: 'Prof. M. Nair', role: 'Reliever' },
+      { id: uid('exm'), date: today, session: 'Morning' },
+      { id: uid('exm'), date: tomorrow, session: 'Evening' },
+      { id: uid('exm'), date: dayPlus2, session: 'Morning' },
+      { id: uid('exm'), date: dayPlus5, session: 'Evening' }
+    ];
 
-      { id: uid('exm'), date: tomorrow, time: '10:00 - 13:00', subject: 'Operating Systems (Sem V)', room: 'Hall 102', batch: 'Morning Session', faculty: 'Dr. K. Patel', role: 'Senior Supervisor' },
-      { id: uid('exm'), date: tomorrow, time: '10:00 - 13:00', subject: 'Operating Systems (Sem V)', room: 'Hall 103', batch: 'Morning Session', faculty: 'Prof. S. Kulkarni', role: 'Supervisor' },
-
-      { id: uid('exm'), date: dayPlus2, time: '14:30 - 17:30', subject: 'Database Management (Sem IV)', room: 'Hall 204', batch: 'Afternoon Session', faculty: 'Prof. A. Sharma', role: 'Supervisor' },
-      { id: uid('exm'), date: dayPlus2, time: '14:30 - 17:30', subject: 'Database Management (Sem IV)', room: 'Hall 205', batch: 'Afternoon Session', faculty: 'Prof. N. Joshi', role: 'Jr. Supervisor' },
-
-      { id: uid('exm'), date: dayPlus4, time: '10:00 - 13:00', subject: 'Computer Networks (Sem VI)', room: 'Lab 2', batch: 'Practical Exam', faculty: 'Prof. A. Sharma', role: 'Internal Examiner' }
+    // Academic Activities (Exam forms, Semester, Diwali Vacation, Summer Vacation, Mid Exam, etc.)
+    const activities = [
+      {
+        id: uid('act'),
+        category: 'Exam Forms',
+        title: 'Exam Form Submission Window',
+        startDate: today,
+        endDate: dayPlus5,
+        remindDaysBefore: 1,
+        notes: 'Submit regular & backlog exam forms before deadline',
+        completed: false
+      },
+      {
+        id: uid('act'),
+        category: 'Mid Exam',
+        title: 'Mid-Semester Exam Week',
+        startDate: dayPlus10,
+        endDate: dayPlus18,
+        remindDaysBefore: 2,
+        notes: 'Mid exam starts and ends',
+        completed: false
+      }
     ];
 
     const todos = [
-      { id: uid('todo'), title: 'Collect sealed question paper packet (Hall 204)', date: today, time: '09:30', category: 'Exam Duty', priority: 'high', remindMinutes: 15, notes: 'Report to Exam Cell 30 mins early', completed: false, firedAt: null },
-      { id: uid('todo'), title: 'Upload OS Unit 4 slides for TY-CS A', date: tomorrow, time: '17:00', category: 'Lecture Prep', priority: 'medium', remindMinutes: 30, notes: 'Include deadlock numericals', completed: false, firedAt: null },
-      { id: uid('todo'), title: 'Submit internal practical marks sheet', date: dayPlus2, time: '12:00', category: 'Admin', priority: 'high', remindMinutes: 60, notes: 'Signed copy to HOD office', completed: false, firedAt: null }
+      {
+        id: uid('todo'),
+        title: 'Prepare lab practical handouts',
+        date: today,
+        time: '09:30',
+        category: 'Class Work',
+        priority: 'high',
+        remindMinutes: 15,
+        notes: 'Print batch sheets',
+        completed: false,
+        firedAt: null
+      },
+      {
+        id: uid('todo'),
+        title: 'Verify exam form entries',
+        date: tomorrow,
+        time: '11:00',
+        category: 'Exam Forms',
+        priority: 'medium',
+        remindMinutes: 30,
+        notes: '',
+        completed: false,
+        firedAt: null
+      }
     ];
 
     return {
-      version: 1,
+      version: 2,
       theme: 'light',
-      profile: {
-        name: 'Prof. A. Sharma',
-        aliases: 'AS, A. Sharma, Sharma',
-        department: 'Computer Science & Engineering',
+      settings: {
+        examMorningTime: '09:30',
+        examEveningTime: '14:00',
         lectureLeadMinutes: 15,
-        examLeadMinutes: 60,
-        noteExamOverlap: true
+        examLeadMinutes: 60
       },
       classes,
       exams,
+      activities,
       todos,
-      firedScheduleReminders: {}
+      firedReminders: {}
     };
   }
 
@@ -152,20 +214,19 @@
       }
       const parsed = JSON.parse(raw);
       return {
-        version: 1,
+        version: 2,
         theme: parsed.theme || 'light',
-        profile: Object.assign({
-          name: '',
-          aliases: '',
-          department: '',
+        settings: Object.assign({
+          examMorningTime: '09:30',
+          examEveningTime: '14:00',
           lectureLeadMinutes: 15,
-          examLeadMinutes: 60,
-          noteExamOverlap: true
-        }, parsed.profile || {}),
+          examLeadMinutes: 60
+        }, parsed.settings || {}),
         classes: Array.isArray(parsed.classes) ? parsed.classes : [],
         exams: Array.isArray(parsed.exams) ? parsed.exams : [],
+        activities: Array.isArray(parsed.activities) ? parsed.activities : [],
         todos: Array.isArray(parsed.todos) ? parsed.todos : [],
-        firedScheduleReminders: parsed.firedScheduleReminders || {}
+        firedReminders: parsed.firedReminders || {}
       };
     } catch (e) {
       console.error('Failed to load state:', e);
@@ -181,43 +242,11 @@
     }
   }
 
-  function getProfileTokens(profile) {
-    const tokens = [];
-    if (profile && profile.name) tokens.push(profile.name.trim().toLowerCase());
-    if (profile && profile.aliases) {
-      profile.aliases.split(',').forEach(part => {
-        const clean = part.trim().toLowerCase();
-        if (clean) tokens.push(clean);
-      });
-    }
-    return [...new Set(tokens)].filter(Boolean);
-  }
-
-  function isMine(facultyStr, profile) {
-    if (!facultyStr) return false;
-    const target = String(facultyStr).trim().toLowerCase();
-    if (!target) return false;
-    const tokens = getProfileTokens(profile);
-    if (!tokens.length) return false;
-
-    for (const token of tokens) {
-      if (target === token) return true;
-      if (token.length <= 4) {
-        // Short initials/code: match whole word boundaries to avoid false positives
-        const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const re = new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, 'i');
-        if (re.test(target)) return true;
-      } else if (target.includes(token) || token.includes(target)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   window.DutyDay = window.DutyDay || {};
   window.DutyDay.Store = {
     DAYS_OF_WEEK,
     SHORT_DAYS,
+    ACTIVITY_PRESETS,
     toISODate,
     parseISODate,
     addDaysISO,
@@ -225,11 +254,12 @@
     formatDisplayDate,
     uid,
     normalizeDayName,
+    normalizeSession,
+    normalizeClassType,
     parseTimeMinutes,
     extractStartTimeHHMM,
     createDemoData,
     loadState,
-    saveState,
-    isMine
+    saveState
   };
 })();

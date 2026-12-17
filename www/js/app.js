@@ -7,12 +7,12 @@
   let selectedDate = Store.toISODate(new Date());
   let calCursor = Store.parseISODate(selectedDate);
   let activeTab = 'day';
+  let manualKind = 'class';
   let importKindPref = 'auto';
   let schedView = 'classes';
   let todoFilter = 'pending';
   let deferredInstallPrompt = null;
 
-  // Pending import workspace
   let pendingImport = {
     entries: [],
     kind: 'class',
@@ -22,6 +22,10 @@
     sheets: null
   };
 
+  function $(id) {
+    return document.getElementById(id);
+  }
+
   function esc(str) {
     return String(str ?? '')
       .replace(/&/g, '&amp;')
@@ -29,10 +33,6 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
-  }
-
-  function $(id) {
-    return document.getElementById(id);
   }
 
   let toastTimer = null;
@@ -53,23 +53,27 @@
     document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === `tab-${tabName}`));
     document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.tab === tabName));
     if (tabName === 'day') renderDayTab();
+    if (tabName === 'manual') renderManualTab();
     if (tabName === 'schedules') renderSchedulesTab();
-    if (tabName === 'todo') renderTodoTab();
-    if (tabName === 'profile') renderProfileTab();
+    if (tabName === 'reminders') renderRemindersTab();
   }
 
-  function openModal(id) {
-    $(id).classList.remove('hidden');
-  }
-
-  function closeModal(id) {
-    $(id).classList.add('hidden');
+  function openManualFor(kind, prefillDate) {
+    setManualKind(kind);
+    if (prefillDate) {
+      if (kind === 'exam') $('me-date').value = prefillDate;
+      if (kind === 'activity') $('ma-start').value = prefillDate;
+      if (kind === 'todo') $('mt-date').value = prefillDate;
+      if (kind === 'class') $('mc-day').value = Store.getWeekdayName(prefillDate);
+    }
+    switchTab('manual');
   }
 
   function updateHeaderAndBadges() {
-    const name = state.profile.name ? state.profile.name : 'Set profile name';
     const pendingTodos = state.todos.filter(t => !t.completed).length;
-    $('header-subtitle').textContent = `${name} • ${state.classes.length} classes • ${state.exams.length} duties`;
+    const activeActs = state.activities.filter(a => !a.completed).length;
+    $('header-subtitle').textContent = `${state.classes.length} classes • ${state.exams.length} exams • ${activeActs} activities`;
+
     const badge = $('nav-todo-count');
     if (pendingTodos > 0) {
       badge.textContent = pendingTodos > 99 ? '99+' : String(pendingTodos);
@@ -77,9 +81,11 @@
     } else {
       badge.classList.add('hidden');
     }
+
     const today = Store.toISODate(new Date());
-    const dueToday = state.todos.some(t => !t.completed && t.date === today);
-    $('notif-badge').classList.toggle('hidden', !dueToday);
+    const hasAlertToday = state.todos.some(t => !t.completed && t.date === today) ||
+      state.activities.some(a => !a.completed && (a.startDate === today || a.endDate === today));
+    $('notif-badge').classList.toggle('hidden', !hasAlertToday);
   }
 
   // ---------------- DAY TAB ----------------
@@ -89,20 +95,26 @@
     renderDayTab();
   }
 
+  function getActivitiesOnDate(iso) {
+    return state.activities.filter(act => {
+      if (!act.startDate) return false;
+      const end = act.endDate || act.startDate;
+      return iso >= act.startDate && iso <= end;
+    });
+  }
+
   function getDateMarkers(iso) {
     const weekday = Store.getWeekdayName(iso);
-    const hasMyLecture = state.classes.some(c => c.day === weekday && Store.isMine(c.faculty, state.profile));
-    const dayExams = state.exams.filter(e => e.date === iso);
-    const hasMyDuty = dayExams.some(e => Store.isMine(e.faculty, state.profile));
-    const hasAnyExam = dayExams.length > 0;
-    return { hasMyLecture, hasMyDuty, hasAnyExam };
+    const hasClass = state.classes.some(c => c.day === weekday);
+    const hasExam = state.exams.some(e => e.date === iso);
+    const hasActivity = getActivitiesOnDate(iso).length > 0;
+    return { hasClass, hasExam, hasActivity };
   }
 
   function renderWeekStrip() {
     const wrap = $('week-strip');
     const center = Store.parseISODate(selectedDate);
-    // Start week on Monday around selectedDate
-    const dayIdx = (center.getDay() + 6) % 7; // Mon=0 .. Sun=6
+    const dayIdx = (center.getDay() + 6) % 7;
     const monday = new Date(center);
     monday.setDate(center.getDate() - dayIdx);
     const todayISO = Store.toISODate(new Date());
@@ -123,8 +135,9 @@
           <span class="wd-name">${Store.SHORT_DAYS[d.getDay()]}</span>
           <span class="wd-num">${d.getDate()}</span>
           <span class="wd-dots">
-            ${marks.hasMyLecture ? '<i class="dot dot-lecture"></i>' : ''}
-            ${marks.hasMyDuty ? '<i class="dot dot-my-duty"></i>' : (marks.hasAnyExam ? '<i class="dot dot-exam"></i>' : '')}
+            ${marks.hasClass ? '<i class="dot dot-lecture"></i>' : ''}
+            ${marks.hasExam ? '<i class="dot dot-exam"></i>' : ''}
+            ${marks.hasActivity ? '<i class="dot dot-activity"></i>' : ''}
           </span>
         </button>`;
     }
@@ -140,7 +153,7 @@
     $('cal-month-title').textContent = calCursor.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 
     const firstDay = new Date(year, month, 1);
-    const startOffset = (firstDay.getDay() + 6) % 7; // Monday start
+    const startOffset = (firstDay.getDay() + 6) % 7;
     const gridStart = new Date(year, month, 1 - startOffset);
     const todayISO = Store.toISODate(new Date());
 
@@ -161,13 +174,42 @@
         <button class="${cls}" type="button" data-pick-date="${iso}">
           <span>${d.getDate()}</span>
           <span class="cal-dots">
-            ${marks.hasMyLecture ? '<i class="dot dot-lecture"></i>' : ''}
-            ${marks.hasMyDuty ? '<i class="dot dot-my-duty"></i>' : ''}
-            ${!marks.hasMyDuty && marks.hasAnyExam ? '<i class="dot dot-exam"></i>' : ''}
+            ${marks.hasClass ? '<i class="dot dot-lecture"></i>' : ''}
+            ${marks.hasExam ? '<i class="dot dot-exam"></i>' : ''}
+            ${marks.hasActivity ? '<i class="dot dot-activity"></i>' : ''}
           </span>
         </button>`;
     }
     $('month-cal-grid').innerHTML = html;
+  }
+
+  function renderActivityCard(act, isoContext) {
+    const end = act.endDate || act.startDate;
+    let statusBadge = 'Active';
+    if (isoContext) {
+      if (act.startDate === isoContext && end === isoContext) statusBadge = 'Today';
+      else if (act.startDate === isoContext) statusBadge = 'Starts Today';
+      else if (end === isoContext) statusBadge = 'Ends Today';
+      else statusBadge = 'Ongoing';
+    }
+    const rangeText = act.endDate && act.endDate !== act.startDate
+      ? `${Store.formatDisplayDate(act.startDate)} → ${Store.formatDisplayDate(act.endDate)}`
+      : Store.formatDisplayDate(act.startDate);
+
+    return `
+      <article class="entry-card is-activity">
+        <div class="entry-top">
+          <span class="badge badge-purple">${esc(act.category)}</span>
+          <span class="badge badge-warn">${esc(statusBadge)}</span>
+        </div>
+        <h3 class="entry-subject">${esc(act.title)}</h3>
+        <div class="entry-meta">
+          <span>Dates: <strong>${esc(rangeText)}</strong></span>
+          ${act.remindDaysBefore !== 'none' ? `<span>Alert: <strong>${act.remindDaysBefore === '0' ? 'On date' : act.remindDaysBefore + 'd before'}</strong></span>` : ''}
+        </div>
+        ${act.notes ? `<p class="todo-notes">${esc(act.notes)}</p>` : ''}
+      </article>
+    `;
   }
 
   function renderDayTab() {
@@ -179,125 +221,207 @@
     renderWeekStrip();
     renderMonthCalendar();
 
-    const showAllLectures = $('chk-show-all-lectures').checked;
-    const allDayClasses = state.classes
-      .filter(c => c.day === weekday)
+    // Branch filter options
+    const branchSel = $('day-branch-filter');
+    const prevBranch = branchSel.value;
+    const branches = [...new Set(state.classes.map(c => (c.branch || '').trim()).filter(Boolean))].sort();
+    branchSel.innerHTML = `<option value="">All Branches</option>` +
+      branches.map(b => `<option value="${esc(b)}">${esc(b)}</option>`).join('');
+    if (branches.includes(prevBranch)) branchSel.value = prevBranch;
+
+    const selectedBranch = branchSel.value;
+    const dayClasses = state.classes
+      .filter(c => c.day === weekday && (!selectedBranch || c.branch === selectedBranch))
       .sort((a, b) => Store.parseTimeMinutes(a.time) - Store.parseTimeMinutes(b.time));
-    const myClasses = allDayClasses.filter(c => Store.isMine(c.faculty, state.profile));
-    const displayClasses = showAllLectures ? allDayClasses : (state.profile.name ? myClasses : allDayClasses);
 
     const dayExams = state.exams
       .filter(e => e.date === selectedDate)
-      .sort((a, b) => Store.parseTimeMinutes(a.time) - Store.parseTimeMinutes(b.time));
-    const myDuties = dayExams.filter(e => Store.isMine(e.faculty, state.profile));
+      .sort((a, b) => a.session.localeCompare(b.session));
+
+    const dayActivities = getActivitiesOnDate(selectedDate);
     const dayTodos = state.todos.filter(t => t.date === selectedDate);
 
     // Summary row
     $('day-summary-row').innerHTML = `
       <div class="summary-tile">
-        <strong>${myClasses.length}</strong>
-        <span>My Lectures</span>
+        <strong>${dayClasses.length}</strong>
+        <span>Classes</span>
       </div>
       <div class="summary-tile">
-        <strong style="color:${myDuties.length ? 'var(--danger)' : 'var(--primary)'}">${myDuties.length}</strong>
-        <span>My Duties (${dayExams.length} total)</span>
+        <strong style="color:${dayExams.length ? 'var(--warning)' : 'var(--primary)'}">${dayExams.length}</strong>
+        <span>Exams</span>
       </div>
       <div class="summary-tile">
-        <strong>${dayTodos.filter(t => !t.completed).length}</strong>
-        <span>Open Tasks</span>
+        <strong style="color:${dayActivities.length ? 'var(--purple)' : 'var(--primary)'}">${dayActivities.length + dayTodos.filter(t => !t.completed).length}</strong>
+        <span>Activities &amp; Tasks</span>
       </div>
     `;
 
-    // Lectures section
-    const hasOverlapNote = state.profile.noteExamOverlap && dayExams.length > 0 && myClasses.length > 0;
-    $('lectures-subtitle').textContent = hasOverlapNote
-      ? `${weekday} timetable • Exam schedule active on this date`
-      : `${weekday} recurring class schedule`;
-
-    if (!displayClasses.length) {
-      $('day-lectures-list').innerHTML = `<div class="empty-state">No ${showAllLectures ? '' : 'matching '}lectures scheduled on ${esc(weekday)}.${!showAllLectures && allDayClasses.length ? ` (${allDayClasses.length} department classes hidden — toggle "All Faculty" to view.)` : ''}</div>`;
+    // Activities on selected date (or show next upcoming if none on exact date)
+    if (dayActivities.length) {
+      $('day-activities-list').innerHTML = dayActivities.map(a => renderActivityCard(a, selectedDate)).join('');
     } else {
-      $('day-lectures-list').innerHTML = displayClasses.map(c => {
-        const mine = Store.isMine(c.faculty, state.profile);
+      const upcoming = state.activities
+        .filter(a => !a.completed && (a.endDate || a.startDate) >= selectedDate)
+        .sort((a, b) => a.startDate.localeCompare(b.startDate))
+        .slice(0, 2);
+      if (upcoming.length) {
+        $('day-activities-list').innerHTML = `
+          <div class="empty-state" style="padding:10px">No activity on this exact date. Next upcoming:</div>
+          ${upcoming.map(a => renderActivityCard(a, '')).join('')}
+        `;
+      } else {
+        $('day-activities-list').innerHTML = `<div class="empty-state">No academic activities yet. Tap <strong>+ Activity</strong> to add Exam Forms, Vacations, Semester, or Mid Exam dates.</div>`;
+      }
+    }
+
+    // Exam Schedule (Only Exam Date + Morning / Evening)
+    $('exams-subtitle').textContent = dayExams.length
+      ? `${dayExams.length} exam session${dayExams.length > 1 ? 's' : ''} on ${Store.formatDisplayDate(selectedDate)}`
+      : 'No exam scheduled on this date';
+
+    if (!dayExams.length) {
+      $('day-exams-list').innerHTML = `<div class="empty-state">No exam on ${Store.formatDisplayDate(selectedDate)}.</div>`;
+    } else {
+      $('day-exams-list').innerHTML = dayExams.map(ex => {
+        const isMorning = ex.session === 'Morning';
         return `
-          <article class="entry-card ${mine ? 'is-mine-lecture' : ''}">
+          <article class="entry-card is-exam">
             <div class="entry-top">
-              <span class="entry-time">${esc(c.time || 'Time TBA')}</span>
-              <div class="badge-row">
-                ${mine ? '<span class="badge badge-primary">MY LECTURE</span>' : ''}
-                ${c.batch ? `<span class="badge badge-accent">${esc(c.batch)}</span>` : ''}
-              </div>
+              <span class="entry-time">${Store.formatDisplayDate(ex.date)}</span>
+              <span class="badge ${isMorning ? 'badge-warn' : 'badge-primary'}">${esc(ex.session)} Session</span>
             </div>
-            <h3 class="entry-subject">${esc(c.subject)}</h3>
+            <h3 class="entry-subject">Exam — ${esc(ex.session)}</h3>
             <div class="entry-meta">
-              <span>Where: <strong>${esc(c.room || 'Room TBA')}</strong></span>
-              <span>Faculty: <strong>${esc(c.faculty || 'TBA')}</strong></span>
-            </div>
-            <div class="entry-actions">
-              <button class="btn-text" type="button" data-remind-entry="class" data-entry-id="${esc(c.id)}">+ Set To-Do / Reminder</button>
+              <span>Date: <strong>${esc(ex.date)}</strong></span>
+              <span>Shift: <strong>${esc(ex.session)}</strong></span>
             </div>
           </article>
         `;
       }).join('');
     }
 
-    // Exam & Supervision Roster section
-    const q = $('roster-search-input').value.trim().toLowerCase();
-    const filteredExams = q
-      ? dayExams.filter(e =>
-          `${e.faculty} ${e.room} ${e.subject} ${e.role} ${e.batch}`.toLowerCase().includes(q)
-        )
-      : dayExams;
-
-    $('exams-subtitle').textContent = dayExams.length
-      ? `${dayExams.length} supervision / exam ${dayExams.length === 1 ? 'duty' : 'duties'} on ${Store.formatDisplayDate(selectedDate)}`
-      : 'No exam or supervision roster on this date';
-
-    if (!filteredExams.length) {
-      $('day-exams-list').innerHTML = `<div class="empty-state">${dayExams.length ? 'No supervision entries match your search.' : 'No exams or supervision duties scheduled for this date.'}</div>`;
+    // Class Timetable (Day, Time, Branch, Lecture / Lab)
+    $('lectures-subtitle').textContent = `${weekday} schedule`;
+    if (!dayClasses.length) {
+      $('day-lectures-list').innerHTML = `<div class="empty-state">No classes scheduled on ${esc(weekday)}${selectedBranch ? ' for ' + esc(selectedBranch) : ''}.</div>`;
     } else {
-      const mineList = filteredExams.filter(e => Store.isMine(e.faculty, state.profile));
-      const othersList = filteredExams.filter(e => !Store.isMine(e.faculty, state.profile));
-
-      const renderExamCard = (e, mine) => `
-        <article class="entry-card is-exam ${mine ? 'is-my-duty' : ''}">
-          <div class="entry-top">
-            <span class="entry-time">${esc(e.time || 'Session TBA')}</span>
-            <div class="badge-row">
-              ${mine ? '<span class="badge badge-mine">MY DUTY</span>' : ''}
-              ${e.role ? `<span class="badge badge-warn">${esc(e.role)}</span>` : ''}
-              ${e.batch ? `<span class="badge badge-primary">${esc(e.batch)}</span>` : ''}
+      $('day-lectures-list').innerHTML = dayClasses.map(c => {
+        const isLab = c.type === 'Lab';
+        return `
+          <article class="entry-card ${isLab ? 'is-lab' : ''}">
+            <div class="entry-top">
+              <span class="entry-time">${esc(c.time || 'Time TBA')}</span>
+              <div class="badge-row">
+                <span class="badge ${isLab ? 'badge-accent' : 'badge-primary'}">${esc(c.type || 'Lecture')}</span>
+                <span class="badge badge-success">${esc(c.branch || 'General')}</span>
+              </div>
             </div>
-          </div>
-          <h3 class="entry-subject">${esc(e.subject)}</h3>
-          <div class="entry-meta">
-            <span>Supervisor: <strong>${esc(e.faculty || 'Unassigned')}</strong></span>
-            <span>Hall / Room: <strong>${esc(e.room || 'TBA')}</strong></span>
-          </div>
-          <div class="entry-actions">
-            <button class="btn-text" type="button" data-remind-entry="exam" data-entry-id="${esc(e.id)}">+ Set Duty Reminder</button>
-          </div>
-        </article>
-      `;
-
-      let examHtml = '';
-      if (mineList.length) {
-        examHtml += `<div class="group-label">Your Supervision / Exam Duty (${mineList.length})</div>`;
-        examHtml += mineList.map(e => renderExamCard(e, true)).join('');
-      }
-      if (othersList.length) {
-        examHtml += `<div class="group-label">${mineList.length ? 'Other Faculty on Supervision & Exam Duty' : 'Faculty on Supervision & Exam Duty'} (${othersList.length})</div>`;
-        examHtml += othersList.map(e => renderExamCard(e, false)).join('');
-      }
-      $('day-exams-list').innerHTML = examHtml;
+            <div class="entry-meta" style="margin-top:2px">
+              <span>Day: <strong>${esc(c.day)}</strong></span>
+              <span>Branch: <strong>${esc(c.branch || 'General')}</strong></span>
+              <span>Type: <strong>${esc(c.type || 'Lecture')}</strong></span>
+            </div>
+          </article>
+        `;
+      }).join('');
     }
 
-    // Tasks for selected date
+    // Tasks for date
     if (!dayTodos.length) {
-      $('day-tasks-list').innerHTML = `<div class="empty-state">No tasks due on ${Store.formatDisplayDate(selectedDate)}. Tap "+ Add Task" to plan work.</div>`;
+      $('day-tasks-list').innerHTML = `<div class="empty-state">No tasks due on ${Store.formatDisplayDate(selectedDate)}.</div>`;
     } else {
       $('day-tasks-list').innerHTML = dayTodos.map(renderTodoCard).join('');
     }
+  }
+
+  // ---------------- MANUAL ENTRY TAB ----------------
+  function setManualKind(kind) {
+    manualKind = kind;
+    document.querySelectorAll('[data-manual-kind]').forEach(b => b.classList.toggle('active', b.dataset.manualKind === kind));
+    $('manual-class-form').classList.toggle('hidden', kind !== 'class');
+    $('manual-exam-form').classList.toggle('hidden', kind !== 'exam');
+    $('manual-activity-form').classList.toggle('hidden', kind !== 'activity');
+    $('manual-todo-form').classList.toggle('hidden', kind !== 'todo');
+  }
+
+  function setClassTypeToggle(type) {
+    $('mc-type').value = type;
+    document.querySelectorAll('[data-mc-type]').forEach(b => b.classList.toggle('active', b.dataset.mcType === type));
+  }
+
+  function setExamSessionToggle(session) {
+    $('me-session').value = session;
+    document.querySelectorAll('[data-me-session]').forEach(b => b.classList.toggle('active', b.dataset.meSession === session));
+  }
+
+  function setActivityPreset(preset) {
+    $('ma-category').value = preset;
+    document.querySelectorAll('[data-act-preset]').forEach(b => b.classList.toggle('active', b.dataset.actPreset === preset));
+    if (!$('ma-id').value) {
+      const defaults = {
+        'Exam Forms': 'Exam Form Submission',
+        'Semester': 'Semester Dates',
+        'Diwali Vacation': 'Diwali Vacation',
+        'Summer Vacation': 'Summer Vacation',
+        'Mid Exam': 'Mid-Semester Exam',
+        'Custom Activity': ''
+      };
+      $('ma-title').value = defaults[preset] !== undefined ? defaults[preset] : preset;
+    }
+  }
+
+  function renderManualTab() {
+    if (!$('mc-id').value && !$('mc-time').value) {
+      $('mc-day').value = Store.getWeekdayName(selectedDate);
+    }
+    if (!$('me-id').value && !$('me-date').value) {
+      $('me-date').value = selectedDate;
+    }
+    if (!$('ma-id').value && !$('ma-start').value) {
+      $('ma-start').value = selectedDate;
+    }
+    if (!$('mt-id').value && !$('mt-date').value) {
+      $('mt-date').value = selectedDate;
+    }
+  }
+
+  function resetManualClassForm() {
+    $('mc-id').value = '';
+    $('mc-time').value = '';
+    $('mc-branch').value = '';
+    setClassTypeToggle('Lecture');
+    $('mc-cancel-edit').classList.add('hidden');
+  }
+
+  function resetManualExamForm() {
+    $('me-id').value = '';
+    $('me-date').value = selectedDate;
+    setExamSessionToggle('Morning');
+    $('me-cancel-edit').classList.add('hidden');
+  }
+
+  function resetManualActivityForm() {
+    $('ma-id').value = '';
+    $('ma-title').value = '';
+    $('ma-start').value = selectedDate;
+    $('ma-end').value = '';
+    $('ma-remind-days').value = '1';
+    $('ma-notes').value = '';
+    setActivityPreset('Exam Forms');
+    $('ma-cancel-edit').classList.add('hidden');
+  }
+
+  function resetManualTodoForm() {
+    $('mt-id').value = '';
+    $('mt-title').value = '';
+    $('mt-date').value = selectedDate;
+    $('mt-time').value = '09:00';
+    $('mt-category').value = 'Class Work';
+    $('mt-priority').value = 'medium';
+    $('mt-remind').value = '15';
+    $('mt-notes').value = '';
+    $('mt-cancel-edit').classList.add('hidden');
   }
 
   // ---------------- UPLOAD TAB ----------------
@@ -353,16 +477,11 @@
       return;
     }
     wrap.classList.remove('hidden');
-    const fields = [
-      ['date', 'Date Column'],
-      ['day', 'Day Column'],
-      ['time', 'Time / Slot'],
-      ['subject', 'Subject / Exam'],
-      ['room', 'Hall / Room'],
-      ['batch', 'Batch / Session'],
-      ['faculty', 'Faculty / Supervisor'],
-      ['role', 'Duty Role']
-    ];
+    const kind = $('preview-target-type').value;
+    const fields = kind === 'exam'
+      ? [['date', 'Exam Date'], ['session', 'Morning / Evening']]
+      : [['day', 'Day'], ['time', 'Time'], ['branch', 'Branch'], ['type', 'Lecture / Lab']];
+
     const options = `<option value="">-- None --</option>` +
       pendingImport.headers.map((h, i) => `<option value="${i}">${esc(h || 'Col ' + (i + 1))}</option>`).join('');
 
@@ -383,30 +502,49 @@
     $('preview-count').textContent = String(pendingImport.entries.length);
     const kind = $('preview-target-type').value;
     $('preview-kind-note').textContent = kind === 'exam'
-      ? 'Each entry needs a Date (YYYY-MM-DD), Subject, Hall, and Supervisor.'
-      : 'Each entry uses a Weekday (Monday–Saturday), Time, Subject, and Room.';
+      ? 'Format: Exam Date + Morning / Evening'
+      : 'Format: Day, Time, Branch, Lecture / Lab';
 
     if (!pendingImport.entries.length) {
-      $('preview-rows-list').innerHTML = `<div class="empty-state">No structured rows detected yet. You can edit the raw text above or add entries manually.</div>`;
+      $('preview-rows-list').innerHTML = `<div class="empty-state">No rows detected yet. Edit raw text above or add manually in the Manual tab.</div>`;
       return;
     }
 
-    $('preview-rows-list').innerHTML = pendingImport.entries.map((item, idx) => `
-      <div class="preview-row-card" data-preview-idx="${idx}">
-        <div class="entry-top">
-          <strong style="font-size:12px;color:var(--text-muted)">Row #${idx + 1}</strong>
-          <button class="btn-text btn-text-danger" type="button" data-remove-preview="${idx}">Remove</button>
+    if (kind === 'exam') {
+      $('preview-rows-list').innerHTML = pendingImport.entries.map((item, idx) => `
+        <div class="preview-row-card" data-preview-idx="${idx}">
+          <div class="entry-top">
+            <strong style="font-size:12px;color:var(--text-muted)">Exam #${idx + 1}</strong>
+            <button class="btn-text btn-text-danger" type="button" data-remove-preview="${idx}">Remove</button>
+          </div>
+          <div class="preview-row-grid">
+            <input type="date" data-pfield="date" value="${esc(item.date || '')}" />
+            <select data-pfield="session">
+              <option value="Morning" ${item.session !== 'Evening' ? 'selected' : ''}>Morning</option>
+              <option value="Evening" ${item.session === 'Evening' ? 'selected' : ''}>Evening</option>
+            </select>
+          </div>
         </div>
-        <div class="preview-row-grid">
-          <input type="text" data-pfield="${kind === 'exam' ? 'date' : 'day'}" value="${esc(kind === 'exam' ? item.date : item.day)}" placeholder="${kind === 'exam' ? 'YYYY-MM-DD' : 'Monday'}" />
-          <input type="text" data-pfield="time" value="${esc(item.time)}" placeholder="Time (e.g. 10:00-13:00)" />
-          <input type="text" data-pfield="subject" value="${esc(item.subject)}" placeholder="Subject / Exam" />
-          <input type="text" data-pfield="room" value="${esc(item.room)}" placeholder="Room / Hall" />
-          <input type="text" data-pfield="faculty" value="${esc(item.faculty)}" placeholder="Faculty / Supervisor" />
-          <input type="text" data-pfield="${kind === 'exam' ? 'role' : 'batch'}" value="${esc(kind === 'exam' ? item.role : item.batch)}" placeholder="${kind === 'exam' ? 'Role (Supervisor)' : 'Batch / Class'}" />
+      `).join('');
+    } else {
+      $('preview-rows-list').innerHTML = pendingImport.entries.map((item, idx) => `
+        <div class="preview-row-card" data-preview-idx="${idx}">
+          <div class="entry-top">
+            <strong style="font-size:12px;color:var(--text-muted)">Class #${idx + 1}</strong>
+            <button class="btn-text btn-text-danger" type="button" data-remove-preview="${idx}">Remove</button>
+          </div>
+          <div class="preview-row-grid">
+            <input type="text" data-pfield="day" value="${esc(item.day || '')}" placeholder="Day (Monday)" />
+            <input type="text" data-pfield="time" value="${esc(item.time || '')}" placeholder="Time (09:00-10:00)" />
+            <input type="text" data-pfield="branch" value="${esc(item.branch || '')}" placeholder="Branch (CSE)" />
+            <select data-pfield="type">
+              <option value="Lecture" ${item.type !== 'Lab' ? 'selected' : ''}>Lecture</option>
+              <option value="Lab" ${item.type === 'Lab' ? 'selected' : ''}>Lab</option>
+            </select>
+          </div>
         </div>
-      </div>
-    `).join('');
+      `).join('');
+    }
   }
 
   async function handleFileUpload(file) {
@@ -414,20 +552,15 @@
     const name = file.name.toLowerCase();
     try {
       if (name.endsWith('.json')) {
-        const text = await file.text();
-        const data = JSON.parse(text);
+        const data = JSON.parse(await file.text());
         if (Array.isArray(data.classes) || Array.isArray(data.exams)) {
           importJsonBackup(data);
-          return;
-        }
-        if (Array.isArray(data)) {
-          showImportPreview({ kind: importKindPref === 'auto' ? 'exam' : importKindPref, entries: data });
           return;
         }
       }
 
       if (name.endsWith('.csv') || name.endsWith('.tsv') || name.endsWith('.txt')) {
-        setUploadProgress(true, 'Parsing text table...', 60);
+        setUploadProgress(true, 'Parsing file...', 60);
         const text = await file.text();
         const rows = Parsers.textToRows(text);
         const parsed = Parsers.parseRowsToSchedule(rows, importKindPref);
@@ -481,9 +614,7 @@
           await navigator.share({ files: [file], title: filename });
           return;
         }
-      } catch (_) {
-        // Fall through to anchor download if share cancelled or unsupported
-      }
+      } catch (_) {}
     }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -498,91 +629,87 @@
   // ---------------- SCHEDULES TAB ----------------
   function renderSchedulesTab() {
     const q = $('sched-search-input').value.trim().toLowerCase();
-    const onlyMine = $('chk-sched-only-mine').checked;
     const container = $('schedules-list-container');
 
     if (schedView === 'classes') {
       const dayOrder = { Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6, Sunday: 7 };
       const items = state.classes
-        .filter(c => {
-          if (onlyMine && !Store.isMine(c.faculty, state.profile)) return false;
-          if (!q) return true;
-          return `${c.day} ${c.subject} ${c.room} ${c.batch} ${c.faculty} ${c.time}`.toLowerCase().includes(q);
-        })
+        .filter(c => !q || `${c.day} ${c.time} ${c.branch} ${c.type}`.toLowerCase().includes(q))
         .sort((a, b) => (dayOrder[a.day] || 9) - (dayOrder[b.day] || 9) || Store.parseTimeMinutes(a.time) - Store.parseTimeMinutes(b.time));
 
       if (!items.length) {
-        container.innerHTML = `<div class="empty-state">No class timetable entries found. Upload a timetable or tap "+ Add Entry".</div>`;
+        container.innerHTML = `<div class="empty-state">No classes found. Tap "+ Add New" or upload a timetable.</div>`;
         return;
       }
 
-      container.innerHTML = items.map(c => {
-        const mine = Store.isMine(c.faculty, state.profile);
-        return `
-          <article class="entry-card ${mine ? 'is-mine-lecture' : ''}">
-            <div class="entry-top">
-              <span class="entry-time">${esc(c.day)} • ${esc(c.time)}</span>
-              <div class="badge-row">
-                ${mine ? '<span class="badge badge-primary">MINE</span>' : ''}
-                ${c.batch ? `<span class="badge badge-accent">${esc(c.batch)}</span>` : ''}
-              </div>
+      container.innerHTML = items.map(c => `
+        <article class="entry-card ${c.type === 'Lab' ? 'is-lab' : ''}">
+          <div class="entry-top">
+            <span class="entry-time">${esc(c.day)} • ${esc(c.time)}</span>
+            <div class="badge-row">
+              <span class="badge ${c.type === 'Lab' ? 'badge-accent' : 'badge-primary'}">${esc(c.type || 'Lecture')}</span>
+              <span class="badge badge-success">${esc(c.branch || 'General')}</span>
             </div>
-            <h3 class="entry-subject">${esc(c.subject)}</h3>
-            <div class="entry-meta">
-              <span>Room: <strong>${esc(c.room || 'TBA')}</strong></span>
-              <span>Faculty: <strong>${esc(c.faculty || 'TBA')}</strong></span>
-            </div>
-            <div class="entry-actions">
-              <button class="btn-text" type="button" data-edit-entry="class" data-id="${esc(c.id)}">Edit</button>
-              <button class="btn-text btn-text-danger" type="button" data-del-entry="class" data-id="${esc(c.id)}">Delete</button>
-            </div>
-          </article>
-        `;
-      }).join('');
-    } else {
+          </div>
+          <div class="entry-actions">
+            <button class="btn-text" type="button" data-edit-sched="class" data-id="${esc(c.id)}">Edit</button>
+            <button class="btn-text btn-text-danger" type="button" data-del-sched="class" data-id="${esc(c.id)}">Delete</button>
+          </div>
+        </article>
+      `).join('');
+    } else if (schedView === 'exams') {
       const items = state.exams
-        .filter(e => {
-          if (onlyMine && !Store.isMine(e.faculty, state.profile)) return false;
-          if (!q) return true;
-          return `${e.date} ${e.subject} ${e.room} ${e.batch} ${e.faculty} ${e.role} ${e.time}`.toLowerCase().includes(q);
-        })
-        .sort((a, b) => (a.date || '').localeCompare(b.date || '') || Store.parseTimeMinutes(a.time) - Store.parseTimeMinutes(b.time));
+        .filter(e => !q || `${e.date} ${Store.formatDisplayDate(e.date)} ${e.session}`.toLowerCase().includes(q))
+        .sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.session.localeCompare(b.session));
 
       if (!items.length) {
-        container.innerHTML = `<div class="empty-state">No exam or supervision entries found. Upload an exam roster or tap "+ Add Entry".</div>`;
+        container.innerHTML = `<div class="empty-state">No exam dates found. Tap "+ Add New" to add Exam Date + Morning/Evening.</div>`;
         return;
       }
 
-      container.innerHTML = items.map(e => {
-        const mine = Store.isMine(e.faculty, state.profile);
-        return `
-          <article class="entry-card is-exam ${mine ? 'is-my-duty' : ''}">
-            <div class="entry-top">
-              <span class="entry-time">${e.date ? Store.formatDisplayDate(e.date) : 'Date TBA'} • ${esc(e.time)}</span>
-              <div class="badge-row">
-                ${mine ? '<span class="badge badge-mine">MY DUTY</span>' : ''}
-                ${e.role ? `<span class="badge badge-warn">${esc(e.role)}</span>` : ''}
-              </div>
-            </div>
-            <h3 class="entry-subject">${esc(e.subject)}</h3>
-            <div class="entry-meta">
-              <span>Supervisor: <strong>${esc(e.faculty || 'TBA')}</strong></span>
-              <span>Hall: <strong>${esc(e.room || 'TBA')}</strong></span>
-            </div>
-            <div class="entry-actions">
-              <button class="btn-text" type="button" data-jump-date="${esc(e.date)}">View Date</button>
-              <button class="btn-text" type="button" data-edit-entry="exam" data-id="${esc(e.id)}">Edit</button>
-              <button class="btn-text btn-text-danger" type="button" data-del-entry="exam" data-id="${esc(e.id)}">Delete</button>
-            </div>
-          </article>
-        `;
-      }).join('');
+      container.innerHTML = items.map(e => `
+        <article class="entry-card is-exam">
+          <div class="entry-top">
+            <span class="entry-time">${e.date ? Store.formatDisplayDate(e.date) : 'No Date'}</span>
+            <span class="badge ${e.session === 'Morning' ? 'badge-warn' : 'badge-primary'}">${esc(e.session)}</span>
+          </div>
+          <div class="entry-meta">
+            <span>Exam Date: <strong>${esc(e.date)}</strong></span>
+            <span>Session: <strong>${esc(e.session)}</strong></span>
+          </div>
+          <div class="entry-actions">
+            <button class="btn-text" type="button" data-jump-date="${esc(e.date)}">Open Date</button>
+            <button class="btn-text" type="button" data-edit-sched="exam" data-id="${esc(e.id)}">Edit</button>
+            <button class="btn-text btn-text-danger" type="button" data-del-sched="exam" data-id="${esc(e.id)}">Delete</button>
+          </div>
+        </article>
+      `).join('');
+    } else {
+      const items = state.activities
+        .filter(a => !q || `${a.category} ${a.title} ${a.startDate} ${a.endDate} ${a.notes}`.toLowerCase().includes(q))
+        .sort((a, b) => (a.startDate || '').localeCompare(b.startDate || ''));
+
+      if (!items.length) {
+        container.innerHTML = `<div class="empty-state">No academic activities yet. Add Exam Forms, Vacations, Semester, or Mid Exam dates.</div>`;
+        return;
+      }
+
+      container.innerHTML = items.map(a => `
+        <div class="stack-list">
+          ${renderActivityCard(a, '')}
+          <div class="entry-actions" style="margin-top:-14px;background:var(--surface);padding:6px 12px 10px;border:1px solid var(--border);border-top:none;border-radius:0 0 14px 14px">
+            <button class="btn-text" type="button" data-jump-date="${esc(a.startDate)}">Open Start</button>
+            <button class="btn-text" type="button" data-edit-sched="activity" data-id="${esc(a.id)}">Edit</button>
+            <button class="btn-text btn-text-danger" type="button" data-del-sched="activity" data-id="${esc(a.id)}">Delete</button>
+          </div>
+        </div>
+      `).join('');
     }
   }
 
-  // ---------------- TO-DO TAB ----------------
+  // ---------------- REMINDERS TAB ----------------
   function renderTodoCard(t) {
-    const prioClass = t.priority === 'high' ? 'badge-mine' : (t.priority === 'medium' ? 'badge-warn' : 'badge-success');
+    const prioClass = t.priority === 'high' ? 'badge-danger' : (t.priority === 'medium' ? 'badge-warn' : 'badge-success');
     return `
       <div class="todo-card ${t.completed ? 'done' : ''}">
         <input class="todo-check" type="checkbox" ${t.completed ? 'checked' : ''} data-toggle-todo="${esc(t.id)}" aria-label="Mark completed" />
@@ -609,37 +736,23 @@
   function updateNotificationStatusLabel() {
     const el = $('notif-permission-text');
     if (!('Notification' in window)) {
-      el.textContent = 'Browser Alerts: Not supported (use .ICS export)';
+      el.textContent = 'Alerts: Use Export .ICS Calendar';
       return;
     }
     const perm = Notification.permission;
     el.textContent = perm === 'granted'
       ? 'Browser Alerts: Active'
-      : (perm === 'denied' ? 'Browser Alerts: Blocked in browser settings' : 'Browser Alerts: Not enabled yet');
+      : (perm === 'denied' ? 'Browser Alerts: Blocked in settings' : 'Browser Alerts: Not enabled yet');
   }
 
-  function renderTodoTab() {
+  function renderRemindersTab() {
     updateNotificationStatusLabel();
     const today = Store.toISODate(new Date());
 
-    // Suggestions
-    const suggestions = Reminders.getSmartSuggestions(state);
-    const sugCard = $('suggested-reminders-card');
-    if (suggestions.length) {
-      sugCard.classList.remove('hidden');
-      $('suggested-reminders-list').innerHTML = suggestions.map((s, i) => `
-        <div class="preview-row-card">
-          <strong style="font-size:13.5px">${esc(s.title)}</strong>
-          <div class="entry-top">
-            <span class="muted-text" style="margin:0">${Store.formatDisplayDate(s.date)} • ${esc(s.time)}</span>
-            <button class="btn-sm btn-primary" type="button" data-accept-suggestion="${i}">+ Add Task</button>
-          </div>
-        </div>
-      `).join('');
-      sugCard._suggestions = suggestions;
-    } else {
-      sugCard.classList.add('hidden');
-    }
+    $('set-morning-time').value = state.settings.examMorningTime || '09:30';
+    $('set-evening-time').value = state.settings.examEveningTime || '14:00';
+    $('set-lecture-lead').value = String(state.settings.lectureLeadMinutes ?? 15);
+    $('set-exam-lead').value = String(state.settings.examLeadMinutes ?? 60);
 
     const filtered = state.todos
       .filter(t => {
@@ -652,95 +765,52 @@
       .sort((a, b) => Number(a.completed) - Number(b.completed) || (a.date || '9999').localeCompare(b.date || '9999') || (a.time || '').localeCompare(b.time || ''));
 
     if (!filtered.length) {
-      $('todo-list-container').innerHTML = `<div class="empty-state">No tasks in this view. Tap "+ New Task" to create a reminder.</div>`;
+      $('todo-list-container').innerHTML = `<div class="empty-state">No tasks in this view. Tap "+ New Task" to add one.</div>`;
     } else {
       $('todo-list-container').innerHTML = filtered.map(renderTodoCard).join('');
     }
   }
 
-  // ---------------- PROFILE TAB ----------------
-  function renderProfileTab() {
-    $('prof-name').value = state.profile.name || '';
-    $('prof-aliases').value = state.profile.aliases || '';
-    $('prof-dept').value = state.profile.department || '';
-    $('prof-lecture-lead').value = String(state.profile.lectureLeadMinutes ?? 15);
-    $('prof-exam-lead').value = String(state.profile.examLeadMinutes ?? 60);
-    $('prof-hide-classes-on-exam').checked = Boolean(state.profile.noteExamOverlap);
-  }
-
   function importJsonBackup(data) {
     state = {
-      version: 1,
+      version: 2,
       theme: data.theme || state.theme,
-      profile: Object.assign({}, state.profile, data.profile || {}),
+      settings: Object.assign({}, state.settings, data.settings || {}),
       classes: Array.isArray(data.classes) ? data.classes : state.classes,
       exams: Array.isArray(data.exams) ? data.exams : state.exams,
+      activities: Array.isArray(data.activities) ? data.activities : state.activities,
       todos: Array.isArray(data.todos) ? data.todos : state.todos,
-      firedScheduleReminders: data.firedScheduleReminders || {}
+      firedReminders: data.firedReminders || {}
     };
     Store.saveState(state);
     applyTheme();
     updateHeaderAndBadges();
-    renderDayTab();
-    showToast('Backup restored successfully!');
+    showToast('Backup restored!');
     switchTab('day');
   }
 
-  // ---------------- MODALS ----------------
-  function openTodoModal(todo = null, defaultDate = '') {
-    $('modal-todo-title').textContent = todo ? 'Edit Task / Reminder' : 'New Task / Reminder';
-    $('todo-id').value = todo ? todo.id : '';
-    $('todo-title').value = todo ? todo.title : '';
-    $('todo-date').value = todo ? (todo.date || '') : (defaultDate || selectedDate);
-    $('todo-time').value = todo ? (todo.time || '') : '09:00';
-    $('todo-category').value = todo ? (todo.category || 'Exam Duty') : 'Exam Duty';
-    $('todo-priority').value = todo ? (todo.priority || 'medium') : 'medium';
-    $('todo-remind').value = todo ? String(todo.remindMinutes ?? '15') : '15';
-    $('todo-notes').value = todo ? (todo.notes || '') : '';
-    openModal('modal-todo');
+  function showInAppBanner(title, text) {
+    $('reminder-banner-title').textContent = title;
+    $('reminder-banner-text').textContent = text;
+    $('reminder-banner').classList.remove('hidden');
   }
 
-  function syncEntryModalKind() {
-    const kind = $('entry-kind').value;
-    $('entry-day-wrap').classList.toggle('hidden', kind === 'exam');
-    $('entry-date-wrap').classList.toggle('hidden', kind !== 'exam');
-    $('entry-batch-label').textContent = kind === 'exam' ? 'Session / Exam Batch' : 'Class / Batch';
-    $('entry-role-wrap').classList.toggle('hidden', kind !== 'exam');
-  }
-
-  function openEntryModal(kind = 'class', entry = null) {
-    $('modal-entry-title').textContent = entry ? 'Edit Schedule Entry' : 'Add Schedule Entry';
-    $('entry-id').value = entry ? entry.id : '';
-    $('entry-kind').value = kind;
-    $('entry-day').value = entry && entry.day ? entry.day : Store.getWeekdayName(selectedDate);
-    $('entry-date').value = entry && entry.date ? entry.date : selectedDate;
-    $('entry-time').value = entry ? (entry.time || '') : '';
-    $('entry-subject').value = entry ? (entry.subject || '') : '';
-    $('entry-room').value = entry ? (entry.room || '') : '';
-    $('entry-batch').value = entry ? (entry.batch || '') : '';
-    $('entry-faculty').value = entry ? (entry.faculty || '') : (state.profile.name || '');
-    $('entry-role').value = entry ? (entry.role || '') : 'Supervisor';
-    syncEntryModalKind();
-    openModal('modal-entry');
-  }
-
-  // ---------------- EVENTS & INIT ----------------
+  // ---------------- EVENTS ----------------
   function bindEvents() {
-    // Navigation tabs
     document.querySelectorAll('.nav-item').forEach(btn => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
-    // Theme toggle
+    $('btn-quick-manual').addEventListener('click', () => openManualFor('class', selectedDate));
+
     $('btn-theme-toggle').addEventListener('click', () => {
       state.theme = state.theme === 'dark' ? 'light' : 'dark';
       Store.saveState(state);
       applyTheme();
     });
 
-    // Notification bell jumps to To-Do tab & requests permission
     $('btn-notif-bell').addEventListener('click', () => {
-      switchTab('todo');
+      switchTab('reminders');
       Reminders.checkDueReminders(state, showInAppBanner);
     });
 
@@ -748,7 +818,6 @@
       $('reminder-banner').classList.add('hidden');
     });
 
-    // PWA install button
     window.addEventListener('beforeinstallprompt', e => {
       e.preventDefault();
       deferredInstallPrompt = e;
@@ -763,12 +832,11 @@
       $('btn-install-pwa').classList.add('hidden');
     });
 
-    // Day Tab date controls
+    // Day Tab
     $('btn-prev-day').addEventListener('click', () => setSelectedDate(Store.addDaysISO(selectedDate, -1)));
     $('btn-next-day').addEventListener('click', () => setSelectedDate(Store.addDaysISO(selectedDate, 1)));
-    $('selected-date-input').addEventListener('change', e => {
-      if (e.target.value) setSelectedDate(e.target.value);
-    });
+    $('selected-date-input').addEventListener('change', e => { if (e.target.value) setSelectedDate(e.target.value); });
+    $('day-branch-filter').addEventListener('change', renderDayTab);
 
     document.querySelectorAll('[data-quick-date]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -777,11 +845,9 @@
         if (mode === 'today') setSelectedDate(today);
         if (mode === 'tomorrow') setSelectedDate(Store.addDaysISO(today, 1));
         if (mode === 'next-exam') {
-          const upcoming = state.exams
-            .filter(e => e.date >= today)
-            .sort((a, b) => a.date.localeCompare(b.date));
+          const upcoming = state.exams.filter(e => e.date >= today).sort((a, b) => a.date.localeCompare(b.date));
           if (upcoming.length) setSelectedDate(upcoming[0].date);
-          else showToast('No upcoming exam dates found.');
+          else showToast('No upcoming exam dates.');
         }
       });
     });
@@ -789,7 +855,7 @@
     $('btn-toggle-calendar').addEventListener('click', () => {
       const wrap = $('month-calendar-wrap');
       wrap.classList.toggle('hidden');
-      $('btn-toggle-calendar').textContent = wrap.classList.contains('hidden') ? 'Month View' : 'Hide Calendar';
+      $('btn-toggle-calendar').textContent = wrap.classList.contains('hidden') ? 'Calendar' : 'Hide';
       renderMonthCalendar();
     });
 
@@ -797,7 +863,6 @@
       calCursor = new Date(calCursor.getFullYear(), calCursor.getMonth() - 1, 1);
       renderMonthCalendar();
     });
-
     $('btn-cal-next').addEventListener('click', () => {
       calCursor = new Date(calCursor.getFullYear(), calCursor.getMonth() + 1, 1);
       renderMonthCalendar();
@@ -805,35 +870,117 @@
 
     $('tab-day').addEventListener('click', e => {
       const pick = e.target.closest('[data-pick-date]');
-      if (pick) {
-        setSelectedDate(pick.dataset.pickDate);
-        return;
-      }
-      const remBtn = e.target.closest('[data-remind-entry]');
-      if (remBtn) {
-        const kind = remBtn.dataset.remindEntry;
-        const id = remBtn.dataset.entryId;
-        const entry = (kind === 'exam' ? state.exams : state.classes).find(x => x.id === id);
-        if (entry) {
-          openTodoModal({
-            id: '',
-            title: kind === 'exam'
-              ? `${entry.role || 'Exam Duty'} (${entry.room}) — ${entry.subject}`
-              : `Lecture Prep: ${entry.subject} (${entry.room})`,
-            date: kind === 'exam' ? entry.date : selectedDate,
-            time: Store.extractStartTimeHHMM(entry.time) || '09:00',
-            category: kind === 'exam' ? 'Exam Duty' : 'Lecture Prep',
-            priority: kind === 'exam' ? 'high' : 'medium',
-            remindMinutes: kind === 'exam' ? 30 : 15,
-            notes: `${entry.time || ''} • ${entry.faculty || ''}`
-          });
-        }
-      }
+      if (pick) { setSelectedDate(pick.dataset.pickDate); return; }
+      const jumpMan = e.target.closest('[data-jump-manual]');
+      if (jumpMan) { openManualFor(jumpMan.dataset.jumpManual, selectedDate); }
     });
 
-    $('chk-show-all-lectures').addEventListener('change', renderDayTab);
-    $('roster-search-input').addEventListener('input', renderDayTab);
-    $('btn-add-task-for-date').addEventListener('click', () => openTodoModal(null, selectedDate));
+    // Manual Entry Tab
+    document.querySelectorAll('[data-manual-kind]').forEach(btn => {
+      btn.addEventListener('click', () => setManualKind(btn.dataset.manualKind));
+    });
+    document.querySelectorAll('[data-mc-type]').forEach(btn => {
+      btn.addEventListener('click', () => setClassTypeToggle(btn.dataset.mcType));
+    });
+    document.querySelectorAll('[data-me-session]').forEach(btn => {
+      btn.addEventListener('click', () => setExamSessionToggle(btn.dataset.meSession));
+    });
+    document.querySelectorAll('[data-act-preset]').forEach(btn => {
+      btn.addEventListener('click', () => setActivityPreset(btn.dataset.actPreset));
+    });
+
+    $('mc-cancel-edit').addEventListener('click', resetManualClassForm);
+    $('me-cancel-edit').addEventListener('click', resetManualExamForm);
+    $('ma-cancel-edit').addEventListener('click', resetManualActivityForm);
+    $('mt-cancel-edit').addEventListener('click', resetManualTodoForm);
+
+    $('manual-class-form').addEventListener('submit', e => {
+      e.preventDefault();
+      const id = $('mc-id').value;
+      const item = {
+        id: id || Store.uid('cls'),
+        day: $('mc-day').value,
+        time: $('mc-time').value.trim(),
+        branch: $('mc-branch').value.trim(),
+        type: $('mc-type').value
+      };
+      const idx = id ? state.classes.findIndex(c => c.id === id) : -1;
+      if (idx !== -1) state.classes[idx] = item;
+      else state.classes.push(item);
+      Store.saveState(state);
+      resetManualClassForm();
+      updateHeaderAndBadges();
+      showToast('Class saved!');
+    });
+
+    $('manual-exam-form').addEventListener('submit', e => {
+      e.preventDefault();
+      const id = $('me-id').value;
+      const item = {
+        id: id || Store.uid('exm'),
+        date: $('me-date').value,
+        session: $('me-session').value
+      };
+      const idx = id ? state.exams.findIndex(x => x.id === id) : -1;
+      if (idx !== -1) state.exams[idx] = item;
+      else state.exams.push(item);
+      Store.saveState(state);
+      resetManualExamForm();
+      updateHeaderAndBadges();
+      showToast('Exam date saved!');
+    });
+
+    $('manual-activity-form').addEventListener('submit', e => {
+      e.preventDefault();
+      const id = $('ma-id').value;
+      const start = $('ma-start').value;
+      const end = $('ma-end').value;
+      const item = {
+        id: id || Store.uid('act'),
+        category: $('ma-category').value,
+        title: $('ma-title').value.trim(),
+        startDate: start,
+        endDate: end && end >= start ? end : start,
+        remindDaysBefore: $('ma-remind-days').value,
+        notes: $('ma-notes').value.trim(),
+        completed: false
+      };
+      const idx = id ? state.activities.findIndex(a => a.id === id) : -1;
+      if (idx !== -1) state.activities[idx] = item;
+      else state.activities.push(item);
+      Store.saveState(state);
+      resetManualActivityForm();
+      updateHeaderAndBadges();
+      showToast('Activity reminder saved!');
+    });
+
+    $('manual-todo-form').addEventListener('submit', e => {
+      e.preventDefault();
+      const id = $('mt-id').value;
+      const item = {
+        id: id || Store.uid('todo'),
+        title: $('mt-title').value.trim(),
+        date: $('mt-date').value,
+        time: $('mt-time').value,
+        category: $('mt-category').value,
+        priority: $('mt-priority').value,
+        remindMinutes: $('mt-remind').value,
+        notes: $('mt-notes').value.trim(),
+        completed: false,
+        firedAt: null
+      };
+      const idx = id ? state.todos.findIndex(t => t.id === id) : -1;
+      if (idx !== -1) {
+        item.completed = state.todos[idx].completed;
+        state.todos[idx] = item;
+      } else {
+        state.todos.push(item);
+      }
+      Store.saveState(state);
+      resetManualTodoForm();
+      updateHeaderAndBadges();
+      showToast('To-Do saved!');
+    });
 
     // Upload Tab
     document.querySelectorAll('[data-import-kind]').forEach(btn => {
@@ -849,9 +996,7 @@
     dz.addEventListener('drop', e => {
       e.preventDefault();
       dz.classList.remove('dragover');
-      if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-        handleFileUpload(e.dataTransfer.files[0]);
-      }
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) handleFileUpload(e.dataTransfer.files[0]);
     });
 
     $('timetable-file-input').addEventListener('change', e => {
@@ -863,30 +1008,32 @@
 
     $('btn-parse-text').addEventListener('click', () => {
       const txt = $('paste-schedule-input').value.trim();
-      if (!txt) return showToast('Paste some schedule lines first.');
+      if (!txt) return showToast('Paste schedule text first.');
       const rows = Parsers.textToRows(txt);
-      const parsed = Parsers.parseRowsToSchedule(rows, importKindPref);
-      showImportPreview(parsed, txt);
+      showImportPreview(Parsers.parseRowsToSchedule(rows, importKindPref), txt);
     });
 
     $('btn-reparse-raw').addEventListener('click', () => {
       const txt = $('raw-extracted-text').value.trim();
       const rows = Parsers.textToRows(txt);
-      const parsed = Parsers.parseRowsToSchedule(rows, importKindPref);
-      showImportPreview(parsed, txt, pendingImport.sheets);
+      showImportPreview(Parsers.parseRowsToSchedule(rows, importKindPref), txt, pendingImport.sheets);
     });
 
     $('sheet-select').addEventListener('change', e => {
       const name = e.target.value;
       if (pendingImport.sheets && pendingImport.sheets[name]) {
-        const parsed = Parsers.parseRowsToSchedule(pendingImport.sheets[name], importKindPref);
-        showImportPreview(parsed, '', pendingImport.sheets);
+        showImportPreview(Parsers.parseRowsToSchedule(pendingImport.sheets[name], importKindPref), '', pendingImport.sheets);
         $('sheet-select').value = name;
       }
     });
 
     $('preview-target-type').addEventListener('change', () => {
       pendingImport.kind = $('preview-target-type').value;
+      if (pendingImport.rawRows.length && pendingImport.headers) {
+        const remapped = Parsers.applyMappingToRows(pendingImport.rawRows, pendingImport.mapping, pendingImport.kind);
+        pendingImport.entries = remapped.entries;
+      }
+      renderColumnMapper();
       renderPreviewRows();
     });
 
@@ -901,21 +1048,20 @@
       renderPreviewRows();
     });
 
-    $('preview-rows-list').addEventListener('input', e => {
+    function updatePreviewField(e) {
       const card = e.target.closest('.preview-row-card');
       if (!card) return;
       const idx = parseInt(card.dataset.previewIdx, 10);
       const field = e.target.dataset.pfield;
-      if (pendingImport.entries[idx] && field) {
-        pendingImport.entries[idx][field] = e.target.value;
-      }
-    });
+      if (pendingImport.entries[idx] && field) pendingImport.entries[idx][field] = e.target.value;
+    }
+    $('preview-rows-list').addEventListener('input', updatePreviewField);
+    $('preview-rows-list').addEventListener('change', updatePreviewField);
 
     $('preview-rows-list').addEventListener('click', e => {
       const rm = e.target.closest('[data-remove-preview]');
       if (!rm) return;
-      const idx = parseInt(rm.dataset.removePreview, 10);
-      pendingImport.entries.splice(idx, 1);
+      pendingImport.entries.splice(parseInt(rm.dataset.removePreview, 10), 1);
       renderPreviewRows();
     });
 
@@ -928,30 +1074,22 @@
     $('btn-confirm-import').addEventListener('click', () => {
       const targetKind = $('preview-target-type').value;
       const mode = document.querySelector('input[name="import-merge-mode"]:checked').value;
-      const valid = pendingImport.entries.filter(e => e.subject || e.faculty || e.room);
-      if (!valid.length) return showToast('No valid entries to save.');
+      if (!pendingImport.entries.length) return showToast('No entries to save.');
 
       if (targetKind === 'class') {
-        const formatted = valid.map(e => ({
+        const formatted = pendingImport.entries.map(e => ({
           id: Store.uid('cls'),
-          day: Store.normalizeDayName(e.day) || (e.date ? Store.getWeekdayName(e.date) : 'Monday'),
+          day: Store.normalizeDayName(e.day) || 'Monday',
           time: e.time || '',
-          subject: e.subject || 'Lecture',
-          room: e.room || '',
-          batch: e.batch || '',
-          faculty: e.faculty || ''
+          branch: e.branch || 'General',
+          type: Store.normalizeClassType(e.type)
         }));
         state.classes = mode === 'replace' ? formatted : state.classes.concat(formatted);
       } else {
-        const formatted = valid.map(e => ({
+        const formatted = pendingImport.entries.map(e => ({
           id: Store.uid('exm'),
           date: Parsers.normalizeDateString(e.date) || selectedDate,
-          time: e.time || '',
-          subject: e.subject || 'Exam',
-          room: e.room || '',
-          batch: e.batch || '',
-          faculty: e.faculty || '',
-          role: e.role || 'Supervisor'
+          session: Store.normalizeSession(e.session)
         }));
         state.exams = mode === 'replace' ? formatted : state.exams.concat(formatted);
       }
@@ -960,7 +1098,7 @@
       updateHeaderAndBadges();
       $('import-preview-card').classList.add('hidden');
       $('sheet-select-card').classList.add('hidden');
-      showToast(`Saved ${valid.length} ${targetKind === 'exam' ? 'exam/supervision' : 'class'} entries!`);
+      showToast(`Saved ${pendingImport.entries.length} ${targetKind} entries!`);
       switchTab('day');
     });
 
@@ -968,19 +1106,19 @@
       state = Store.createDemoData();
       Store.saveState(state);
       updateHeaderAndBadges();
-      showToast('Demo timetable & exam roster loaded!');
+      showToast('Sample timetable, exams, and activities loaded!');
       switchTab('day');
     });
 
     $('btn-dl-class-tpl').addEventListener('click', () => {
-      const csv = 'Day,Time,Subject,Room,Batch,Faculty\nMonday,09:00 - 10:00,Operating Systems,Room 302,TY-CS A,Prof. A. Sharma\nTuesday,10:00 - 11:00,Data Structures,Room 204,SY-CS A,Prof. A. Sharma\n';
+      const csv = 'Day,Time,Branch,Lecture / Lab\nMonday,09:00 - 10:00,CSE,Lecture\nMonday,11:00 - 13:00,CSE,Lab\nTuesday,10:00 - 11:00,IT,Lecture\n';
       downloadTextFile('class-timetable-template.csv', csv, 'text/csv');
     });
 
     $('btn-dl-exam-tpl').addEventListener('click', () => {
       const today = Store.toISODate(new Date());
-      const csv = `Date,Time,Subject,Hall,Supervisor,Role,Session\n${today},10:00 - 13:00,Data Structures (Sem III),Hall 204,Prof. A. Sharma,Senior Supervisor,Morning\n${today},10:00 - 13:00,Discrete Math (Sem III),Hall 101,Dr. K. Patel,Supervisor,Morning\n`;
-      downloadTextFile('exam-supervision-template.csv', csv, 'text/csv');
+      const csv = `Exam Date,Morning / Evening\n${today},Morning\n${Store.addDaysISO(today, 2)},Evening\n`;
+      downloadTextFile('exam-schedule-template.csv', csv, 'text/csv');
     });
 
     // Schedules Tab
@@ -992,8 +1130,10 @@
       });
     });
     $('sched-search-input').addEventListener('input', renderSchedulesTab);
-    $('chk-sched-only-mine').addEventListener('change', renderSchedulesTab);
-    $('btn-quick-add-entry').addEventListener('click', () => openEntryModal(schedView === 'exams' ? 'exam' : 'class'));
+    $('btn-sched-add').addEventListener('click', () => {
+      const map = { classes: 'class', exams: 'exam', activities: 'activity' };
+      openManualFor(map[schedView] || 'class', selectedDate);
+    });
 
     $('schedules-list-container').addEventListener('click', e => {
       const jump = e.target.closest('[data-jump-date]');
@@ -1002,33 +1142,68 @@
         switchTab('day');
         return;
       }
-      const editBtn = e.target.closest('[data-edit-entry]');
+      const editBtn = e.target.closest('[data-edit-sched]');
       if (editBtn) {
-        const kind = editBtn.dataset.editEntry;
-        const item = (kind === 'exam' ? state.exams : state.classes).find(x => x.id === editBtn.dataset.id);
-        if (item) openEntryModal(kind, item);
+        const kind = editBtn.dataset.editSched;
+        const id = editBtn.dataset.id;
+        if (kind === 'class') {
+          const item = state.classes.find(x => x.id === id);
+          if (!item) return;
+          $('mc-id').value = item.id;
+          $('mc-day').value = item.day;
+          $('mc-time').value = item.time;
+          $('mc-branch').value = item.branch;
+          setClassTypeToggle(item.type || 'Lecture');
+          $('mc-cancel-edit').classList.remove('hidden');
+          openManualFor('class');
+        } else if (kind === 'exam') {
+          const item = state.exams.find(x => x.id === id);
+          if (!item) return;
+          $('me-id').value = item.id;
+          $('me-date').value = item.date;
+          setExamSessionToggle(item.session || 'Morning');
+          $('me-cancel-edit').classList.remove('hidden');
+          openManualFor('exam');
+        } else {
+          const item = state.activities.find(x => x.id === id);
+          if (!item) return;
+          $('ma-id').value = item.id;
+          setActivityPreset(item.category || 'Custom Activity');
+          $('ma-title').value = item.title;
+          $('ma-start').value = item.startDate;
+          $('ma-end').value = item.endDate || '';
+          $('ma-remind-days').value = String(item.remindDaysBefore ?? '1');
+          $('ma-notes').value = item.notes || '';
+          $('ma-cancel-edit').classList.remove('hidden');
+          openManualFor('activity');
+        }
         return;
       }
-      const delBtn = e.target.closest('[data-del-entry]');
+      const delBtn = e.target.closest('[data-del-sched]');
       if (delBtn) {
-        const kind = delBtn.dataset.delEntry;
+        const kind = delBtn.dataset.delSched;
         const id = delBtn.dataset.id;
-        if (kind === 'exam') state.exams = state.exams.filter(x => x.id !== id);
-        else state.classes = state.classes.filter(x => x.id !== id);
+        if (kind === 'class') state.classes = state.classes.filter(x => x.id !== id);
+        else if (kind === 'exam') state.exams = state.exams.filter(x => x.id !== id);
+        else state.activities = state.activities.filter(x => x.id !== id);
         Store.saveState(state);
         updateHeaderAndBadges();
         renderSchedulesTab();
-        showToast('Entry deleted');
+        showToast('Deleted');
       }
     });
 
-    // To-Do Tab & Day Tasks delegation
-    $('btn-new-todo').addEventListener('click', () => openTodoModal(null, selectedDate));
+    // Reminders Tab & Day Tasks
+    $('btn-new-todo').addEventListener('click', () => {
+      resetManualTodoForm();
+      openManualFor('todo', selectedDate);
+    });
+
     document.querySelectorAll('[data-todo-filter]').forEach(btn => {
       btn.addEventListener('click', () => {
         todoFilter = btn.dataset.todoFilter;
         document.querySelectorAll('[data-todo-filter]').forEach(b => b.classList.toggle('active', b === btn));
-        renderTodoTab();
+        renderRemindersTab();
       });
     });
 
@@ -1036,30 +1211,16 @@
       const res = await Reminders.requestNotificationPermission();
       updateNotificationStatusLabel();
       if (res === 'granted') {
-        showToast('Browser notifications enabled!');
-        Reminders.sendAlert('DutyDay Alerts Active', 'You will receive reminders for upcoming lectures, exam duties, and tasks.', showInAppBanner);
+        showToast('Alerts enabled!');
+        Reminders.sendAlert('DutyDay Alerts Active', 'You will get reminders for classes, exams, and activities.', showInAppBanner);
       } else {
-        showToast('Permission not granted — you can still use Export .ICS Calendar.');
+        showToast('Use Export .ICS Calendar for native phone alarms.');
       }
     });
 
     $('btn-export-ics').addEventListener('click', () => {
-      const ics = Reminders.generateICS(state);
-      downloadTextFile('dutyday-schedule-reminders.ics', ics, 'text/calendar');
-      showToast('Calendar (.ics) exported! Open it on your phone to add native alarms.');
-    });
-
-    $('suggested-reminders-list').addEventListener('click', e => {
-      const btn = e.target.closest('[data-accept-suggestion]');
-      if (!btn) return;
-      const list = $('suggested-reminders-card')._suggestions || [];
-      const sug = list[parseInt(btn.dataset.acceptSuggestion, 10)];
-      if (!sug) return;
-      state.todos.push(Object.assign({ id: Store.uid('todo'), completed: false, firedAt: null }, sug));
-      Store.saveState(state);
-      updateHeaderAndBadges();
-      renderTodoTab();
-      showToast('Added to To-Do list!');
+      downloadTextFile('dutyday-calendar.ics', Reminders.generateICS(state), 'text/calendar');
+      showToast('Calendar (.ics) exported!');
     });
 
     function handleTodoListClick(e) {
@@ -1071,14 +1232,24 @@
           Store.saveState(state);
           updateHeaderAndBadges();
           if (activeTab === 'day') renderDayTab();
-          if (activeTab === 'todo') renderTodoTab();
+          if (activeTab === 'reminders') renderRemindersTab();
         }
         return;
       }
       const editBtn = e.target.closest('[data-edit-todo]');
       if (editBtn) {
         const t = state.todos.find(x => x.id === editBtn.dataset.editTodo);
-        if (t) openTodoModal(t);
+        if (!t) return;
+        $('mt-id').value = t.id;
+        $('mt-title').value = t.title;
+        $('mt-date').value = t.date || '';
+        $('mt-time').value = t.time || '09:00';
+        $('mt-category').value = t.category || 'Class Work';
+        $('mt-priority').value = t.priority || 'medium';
+        $('mt-remind').value = String(t.remindMinutes ?? '15');
+        $('mt-notes').value = t.notes || '';
+        $('mt-cancel-edit').classList.remove('hidden');
+        openManualFor('todo');
         return;
       }
       const delBtn = e.target.closest('[data-del-todo]');
@@ -1087,7 +1258,7 @@
         Store.saveState(state);
         updateHeaderAndBadges();
         if (activeTab === 'day') renderDayTab();
-        if (activeTab === 'todo') renderTodoTab();
+        if (activeTab === 'reminders') renderRemindersTab();
         showToast('Task deleted');
       }
     }
@@ -1095,156 +1266,58 @@
     $('todo-list-container').addEventListener('click', handleTodoListClick);
     $('day-tasks-list').addEventListener('click', handleTodoListClick);
 
-    // Modals
-    document.querySelectorAll('[data-close-modal]').forEach(btn => {
-      btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
-    });
-    document.querySelectorAll('.modal-backdrop').forEach(bd => {
-      bd.addEventListener('click', e => {
-        if (e.target === bd) closeModal(bd.id);
-      });
-    });
-
-    $('todo-form').addEventListener('submit', e => {
+    // Settings & Backup
+    $('settings-form').addEventListener('submit', e => {
       e.preventDefault();
-      const id = $('todo-id').value;
-      const payload = {
-        id: id || Store.uid('todo'),
-        title: $('todo-title').value.trim(),
-        date: $('todo-date').value,
-        time: $('todo-time').value,
-        category: $('todo-category').value,
-        priority: $('todo-priority').value,
-        remindMinutes: $('todo-remind').value,
-        notes: $('todo-notes').value.trim(),
-        completed: false,
-        firedAt: null
-      };
-      if (id) {
-        const idx = state.todos.findIndex(t => t.id === id);
-        if (idx !== -1) {
-          payload.completed = state.todos[idx].completed;
-          state.todos[idx] = payload;
-        }
-      } else {
-        state.todos.push(payload);
-      }
-      Store.saveState(state);
-      closeModal('modal-todo');
-      updateHeaderAndBadges();
-      if (activeTab === 'day') renderDayTab();
-      if (activeTab === 'todo') renderTodoTab();
-      showToast('Task saved!');
-    });
-
-    $('entry-kind').addEventListener('change', syncEntryModalKind);
-    $('entry-form').addEventListener('submit', e => {
-      e.preventDefault();
-      const id = $('entry-id').value;
-      const kind = $('entry-kind').value;
-      if (kind === 'class') {
-        const item = {
-          id: id || Store.uid('cls'),
-          day: $('entry-day').value,
-          time: $('entry-time').value.trim(),
-          subject: $('entry-subject').value.trim(),
-          room: $('entry-room').value.trim(),
-          batch: $('entry-batch').value.trim(),
-          faculty: $('entry-faculty').value.trim()
-        };
-        const idx = id ? state.classes.findIndex(c => c.id === id) : -1;
-        if (idx !== -1) state.classes[idx] = item;
-        else state.classes.push(item);
-      } else {
-        const item = {
-          id: id || Store.uid('exm'),
-          date: $('entry-date').value || selectedDate,
-          time: $('entry-time').value.trim(),
-          subject: $('entry-subject').value.trim(),
-          room: $('entry-room').value.trim(),
-          batch: $('entry-batch').value.trim(),
-          faculty: $('entry-faculty').value.trim(),
-          role: $('entry-role').value.trim() || 'Supervisor'
-        };
-        const idx = id ? state.exams.findIndex(x => x.id === id) : -1;
-        if (idx !== -1) state.exams[idx] = item;
-        else state.exams.push(item);
-      }
-      Store.saveState(state);
-      closeModal('modal-entry');
-      updateHeaderAndBadges();
-      if (activeTab === 'schedules') renderSchedulesTab();
-      if (activeTab === 'day') renderDayTab();
-      showToast('Schedule entry saved!');
-    });
-
-    // Profile Tab
-    $('profile-form').addEventListener('submit', e => {
-      e.preventDefault();
-      state.profile = {
-        name: $('prof-name').value.trim(),
-        aliases: $('prof-aliases').value.trim(),
-        department: $('prof-dept').value.trim(),
-        lectureLeadMinutes: parseInt($('prof-lecture-lead').value, 10),
-        examLeadMinutes: parseInt($('prof-exam-lead').value, 10),
-        noteExamOverlap: $('prof-hide-classes-on-exam').checked
+      state.settings = {
+        examMorningTime: $('set-morning-time').value || '09:30',
+        examEveningTime: $('set-evening-time').value || '14:00',
+        lectureLeadMinutes: parseInt($('set-lecture-lead').value, 10),
+        examLeadMinutes: parseInt($('set-exam-lead').value, 10)
       };
       Store.saveState(state);
-      updateHeaderAndBadges();
-      showToast('Profile saved! Schedules updated.');
+      showToast('Alert times saved!');
     });
 
     $('btn-export-backup').addEventListener('click', () => {
       downloadTextFile(`dutyday-backup-${Store.toISODate(new Date())}.json`, JSON.stringify(state, null, 2), 'application/json');
-      showToast('JSON backup downloaded.');
+      showToast('Backup downloaded.');
     });
 
     $('input-import-backup').addEventListener('change', async e => {
       const f = e.target.files && e.target.files[0];
       if (!f) return;
-      try {
-        const data = JSON.parse(await f.text());
-        importJsonBackup(data);
-      } catch (err) {
-        showToast('Invalid JSON backup file.');
-      }
+      try { importJsonBackup(JSON.parse(await f.text())); }
+      catch (_) { showToast('Invalid JSON backup file.'); }
       e.target.value = '';
     });
 
     $('btn-reset-demo').addEventListener('click', () => {
-      if (!confirm('Replace current schedules with sample demo data?')) return;
+      if (!confirm('Restore sample timetable, exams, and activities?')) return;
       state = Store.createDemoData();
       Store.saveState(state);
       updateHeaderAndBadges();
-      renderDayTab();
-      renderProfileTab();
-      showToast('Demo data restored.');
+      renderRemindersTab();
+      showToast('Sample data restored.');
     });
 
     $('btn-clear-all').addEventListener('click', () => {
-      if (!confirm('Clear all timetables, exam duties, and tasks?')) return;
+      if (!confirm('Clear all classes, exams, activities, and tasks?')) return;
       state.classes = [];
       state.exams = [];
+      state.activities = [];
       state.todos = [];
-      state.firedScheduleReminders = {};
+      state.firedReminders = {};
       Store.saveState(state);
       updateHeaderAndBadges();
-      renderDayTab();
-      showToast('All schedule data cleared.');
+      renderRemindersTab();
+      showToast('All data cleared.');
     });
-  }
-
-  function showInAppBanner(title, text) {
-    $('reminder-banner-title').textContent = title;
-    $('reminder-banner-text').textContent = text;
-    $('reminder-banner').classList.remove('hidden');
   }
 
   function registerServiceWorker() {
     if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !window.Capacitor) {
-      navigator.serviceWorker.register('./sw.js').catch(err => {
-        console.warn('SW registration skipped:', err);
-      });
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
   }
 
